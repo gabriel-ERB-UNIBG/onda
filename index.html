@@ -297,7 +297,7 @@ body.q #qp{display:block}
  #tabs a .ic{width:26px;height:26px}
  #tabs a.on{color:var(--ink)}
  .navb,.top .pill{display:none}
- body:not(.v-search) .sbox{display:none}
+ body:not(.v-search) .top .sbox{display:none}
  .sbox{width:100%}
  .top{padding-top:max(12px,env(safe-area-inset-top))}
  .hero{margin-top:-68px}
@@ -367,6 +367,12 @@ body.q #qp{display:block}
 .fb-list button{display:flex;align-items:center;gap:10px;padding:10px;border-radius:6px;text-align:left;font-size:14px}
 .fb-list button:hover{background:var(--hover)}
 .fb-list .ic{color:var(--muted);width:18px;height:18px}
+.pk-list{max-height:52vh;overflow:auto;display:flex;flex-direction:column;gap:2px;margin-top:12px}
+.pk{display:flex;align-items:center;gap:12px;padding:8px;border-radius:8px;text-align:left;width:100%}
+.pk:hover,.pk:focus-visible{background:var(--hover)}
+.pk img,.pk .cv{width:52px;height:52px;border-radius:4px;object-fit:cover;flex:none}
+.pk-ren{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:15px}
+.pk-ren input{width:20px;height:20px;accent-color:var(--accent)}
 #prog{position:fixed;left:16px;bottom:100px;z-index:45;width:min(340px,calc(100vw - 32px));background:var(--raise);border-radius:10px;padding:12px 14px;box-shadow:var(--shadow);font-size:13px}
 #prog b{display:block;margin-bottom:2px}
 #prog small{color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -483,7 +489,7 @@ function rgb2hsl(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.mi
 function hsl2hex(h,s,l){const f=n=>{const k=(n+h*12)%12,a=s*Math.min(l,1-l);return l-a*Math.max(-1,Math.min(k-3,9-k,1))};return rgb2hex(f(0)*255,f(8)*255,f(4)*255)}
 const relDate=ts=>{if(!ts)return'';const d=Math.floor((Date.now()-ts)/864e5);if(d<1)return'oggi';if(d<2)return'ieri';if(d<7)return`${d} giorni fa`;if(d<30)return plural(Math.floor(d/7),'settimana fa','settimane fa');try{return new Date(ts).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'})}catch(e){return''}};
 const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const APPV='1.6';
+const APPV='1.7';
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 let bip=null;
 let toastT;
@@ -598,7 +604,7 @@ function fromName(n){
  const ft=title.match(/\s*\(?\b(?:feat|ft)\.?\s+([^)]+?)\)?\s*$/i);
  if(ft){title=title.slice(0,ft.index).trim();const extra=ft[1].replace(/[_\s]+$/,'').trim();if(extra)artist=artist+', '+extra}
  return{artist:artist.replace(/\s{2,}/g,' ').trim(),title:title.replace(/[_\s]+$/,'').trim()||s}}
-function resetArtOnce(){if(st.artVer!==3){st.artVer=3;st.artTried={};saveState()}}
+function resetArtOnce(){if(st.artVer!==4){st.artVer=4;st.artTried={};saveState()}}
 function fixYTNames(){resetArtOnce();
  if((st.migYT||0)>=2)return false;let n=0;
  for(const t of lib){
@@ -709,17 +715,26 @@ async function webImage(url){try{
  if(inApp&&fsOK&&desk?.childProcess){if(!homeDir)homeDir=String(await desk.os.homedir()).replace(/\\/g,'/');await desk.fs.mkdir(DATA,{recursive:true});const r=await desk.childProcess.exec(`curl -sfL --max-time 15 -A "Onda/1.5" -o "${homeDir}/.onda-musica/art-tmp.jpg" "${url}"`,{timeout:20000});if(r.code!==0)return null;const u8=await desk.fs.readFile(`${DATA}/art-tmp.jpg`);return u8.length>500?{bytes:u8}:null}
  if(PWA){let r;try{r=await fetch(url,{mode:'cors'})}catch(e){return{url}}if(!r.ok)return null;const b=new Uint8Array(await r.arrayBuffer());return b.length>500?{bytes:b}:null}}catch(e){console.warn('art',e)}return null}
 function sim(a,b){a=norm(a);b=norm(b);if(!a||!b)return 0;if(a===b)return 1;if(a.includes(b)||b.includes(a))return .8;const ca=a.replace(/ /g,''),cb=b.replace(/ /g,'');if(ca===cb)return .95;if(ca.length>3&&cb.length>3&&(ca.includes(cb)||cb.includes(ca)))return .8;const A=new Set(a.split(' ')),B=b.split(' ');return B.filter(w=>A.has(w)).length/Math.max(A.size,B.length)}
+const dzURL=q=>`https://api.deezer.com/search/track?q=${enc(q)}&limit=12&output=jsonp`;
+const isUnknown=a=>/^artista sconosciuto$/i.test(String(a||'').trim());
+function pickDz(list,artist,title,t2,unknown){let best=null,bs=0;
+ for(const r of list){const rt=r.title_short||r.title;const ts=Math.max(sim(rt,title),sim(rt,t2),sim(r.title,title));
+  if(unknown){if(ts>=.95){best=r;bs=1;break}continue}
+  const sa=sim(r.artist&&r.artist.name,artist);if(sa<.5)continue;const sc=sa*.4+ts*.6;if(sc>bs){bs=sc;best=r}}
+ const u=best&&bs>=.6&&best.album&&(best.album.cover_big||best.album.cover_xl||best.album.cover_medium);
+ return u?{url:u,ref:true,meta:{title:best.title_short||best.title,artist:best.artist&&best.artist.name}}:null}
 async function srcDeezer(artist,title){
- const d=await webJSON(`https://api.deezer.com/search/track?q=${enc(artist+' '+title)}&limit=10&output=jsonp`,'data','jsonp');if(d.err)return d;
- let best=null,bs=0;for(const r of d.data){const sa=sim(r.artist&&r.artist.name,artist);if(sa<.5)continue;const sc=sa*.4+Math.max(sim(r.title,title),sim(r.title_short,title))*.6;if(sc>bs){bs=sc;best=r}}
- const u=best&&bs>=.6&&best.album&&(best.album.cover_big||best.album.cover_xl||best.album.cover_medium);return u?{url:u,ref:true}:null}
+ const unknown=isUnknown(artist);const t2=title.replace(/^\S+\s+x\s+/i,'').trim()||title;
+ const qs=unknown?[title]:[artist+' '+title,title,...(t2!==title?[artist+' '+t2,t2]:[])];
+ for(const q of [...new Set(qs)]){const d=await webJSON(dzURL(q),'data','jsonp');if(d.err)return d;const m=pickDz(d.data,artist,title,t2,unknown);if(m)return m}
+ return null}
 async function srcITunes(al,artist,t0){
  const single=al.ids.length===1||norm(al.name)===norm(t0.title);
  const qa={entity:'album',term:artist+' '+al.name,name:al.name,k:'collectionName'},qs={entity:'song',term:artist+' '+t0.title,name:t0.title,k:'trackName'};
  const tries=single?[qs]:[qa,qs];let errs=0;
  for(const q of tries){const d=await webJSON(`https://itunes.apple.com/search?term=${enc(q.term)}&entity=${q.entity}&limit=8&country=it`,'results','jsonp');if(d.err){errs++;continue}
   let best=null,bs=0;for(const r of d.results){const sa=sim(r.artistName,artist);if(sa<.5)continue;const sc=sa*.4+sim(r[q.k],q.name)*.6;if(sc>bs){bs=sc;best=r}}
-  if(best&&bs>=.6&&best.artworkUrl100)return{urls:[String(best.artworkUrl100).replace(/\/\d+x\d+bb\./,'/600x600bb.')]}}
+  if(best&&bs>=.6&&best.artworkUrl100)return{urls:[String(best.artworkUrl100).replace(/\/\d+x\d+bb\./,'/600x600bb.')],meta:q.entity==='song'?{title:best.trackName,artist:best.artistName}:null}}
  return errs===tries.length?{err:1}:null}
 async function srcCAA(artist,title){
  const d=await webJSON(`https://musicbrainz.org/ws/2/recording/?query=${enc(`recording:"${title}" AND artist:"${artist}"`)}&fmt=json&limit=10`,'recordings');if(d.err)return d;
@@ -729,6 +744,7 @@ async function findArt(al){
  const artist=splitArtists(al.artist)[0]||al.artist;const t0=byId.get(al.ids[0]);if(!t0)return null;
  let tried=0,errs=0;const take=r=>{tried++;if(r&&r.err){errs++;return null}return r};
  if(PWA){const r=take(await srcDeezer(artist,t0.title));if(r)return r}
+ if(isUnknown(artist))return errs===tried&&tried?{err:1}:null;
  {const r=take(await srcITunes(al,artist,t0));if(r)return r}
  {const r=take(await srcCAA(artist,t0.title));if(r)return r}
  if(errs===tried)return{err:1};
@@ -738,6 +754,10 @@ async function findArt(al){
   {const r=take(await srcITunes({ids:al.ids,name:stl},sa,{title:stl}));if(r)return{...r,swap:true}}
  }
  return null}
+function applyMeta(al,meta,force){const t=al&&byId.get(al.ids[0]);if(!t||!meta||!meta.title||!meta.artist||al.ids.length!==1||(!force&&(t.tagged||t.edited)))return al?al.key:null;
+ const ours=splitArtists(t.artist).filter(x=>!isUnknown(x)&&sim(x,meta.artist)<.8&&sim(x,meta.title)<.6&&sim(x,t.title)<.8);
+ const oldT=t.title;t.title=meta.title;t.artist=[meta.artist,...ours].join(', ');if(!t.album||t.album===oldT)t.album=t.title;
+ t.albumKey=hash(((t.albumArtist||splitArtists(t.artist)[0]||t.artist)+'|'+t.album).toLowerCase());return t.albumKey}
 function swapNames(al){const t=byId.get(al.ids[0]);if(!t)return al.key;const oa=t.artist,ot=t.title;t.title=cleanYT(oa)||oa;t.artist=ot;if(!t.album||t.album===ot)t.album=t.title;t.albumKey=hash(((t.albumArtist||splitArtists(t.artist)[0]||t.artist)+'|'+t.album).toLowerCase());return t.albumKey}
 async function applyArt(akey,img){
  const ck='w'+akey.slice(0,10)+Date.now().toString(36);let col=null;
@@ -753,13 +773,13 @@ async function fetchMissingCovers(manual=false,onlyKey=null){
  if(!manual&&!onlyKey&&st.s.autoArt===false)return;
  if(PWA&&!navigator.onLine){if(manual||onlyKey)toast('Serve una connessione a internet');return}
  const now=Date.now();st.artTried=st.artTried||{};
- const list=[...albums.values()].filter(a=>onlyKey?a.key===onlyKey:(!a.cover&&(splitArtists(a.artist)[0]||'')!=='Artista sconosciuto'&&(manual||!st.artTried[a.key]||now-st.artTried[a.key]>7*864e5)));
+ const list=[...albums.values()].filter(a=>onlyKey?a.key===onlyKey:(!a.cover&&(PWA||!isUnknown(splitArtists(a.artist)[0]))&&(manual||!st.artTried[a.key]||now-st.artTried[a.key]>7*864e5)));
  if(!list.length){if(manual)toast('Tutte le copertine sono già a posto');return}
  artBusy=true;let found=0,stopped=0;
  try{for(let i=0;i<list.length;i++){const a=list[i];progress(true,`Cerco le copertine ${i+1} di ${list.length}`,a.name,i/list.length);
   let res=await findArt(a);
   if(res&&res.err){progress(true,'I cataloghi chiedono di rallentare: riprendo tra un minuto…',a.name,i/list.length);await new Promise(r=>setTimeout(r,65000));res=await findArt(a);if(res&&res.err){stopped=list.length-i;break}}
-  st.artTried[a.key]=now;if(!res)continue;let ok=false;const key=res.swap?swapNames(a):a.key;
+  st.artTried[a.key]=now;if(!res)continue;let ok=false;let key=a.key;if(res.meta)key=applyMeta(a,res.meta);else if(res.swap)key=swapNames(a);
   if(res.ref)ok=await applyArt(key,{url:res.url});
   else for(const u of res.urls||[]){const img=await webImage(u);if(img&&(ok=await applyArt(key,img)))break}
   if(ok){found++;if(found%5===0){reindex();refresh()}}}}
@@ -768,6 +788,27 @@ async function fetchMissingCovers(manual=false,onlyKey=null){
  if(stopped)toast(`${found?plural(found,'copertina trovata','copertine trovate')+'. ':''}i cataloghi sono occupati: riprova tra qualche minuto con «Cerca ora»`);
  else if(manual||onlyKey||found)toast(found?plural(found,'copertina trovata','copertine trovate'):'Nessuna copertina trovata online');
 }
+async function pickSearch(q){const out=[];
+ if(PWA){const d=await webJSON(dzURL(q),'data','jsonp');if(!d.err)for(const r of d.data){const c=r.album&&(r.album.cover_big||r.album.cover_xl);if(c)out.push({title:r.title_short||r.title,artist:r.artist&&r.artist.name||'',album:r.album.title||'',thumb:r.album.cover_medium||c,cover:c,ref:true})}}
+ if(out.length<4){const d=await webJSON(`https://itunes.apple.com/search?term=${enc(q)}&entity=song&limit=10&country=it`,'results','jsonp');if(!d.err)for(const r of d.results){if(r.artworkUrl100)out.push({title:r.trackName,artist:r.artistName,album:r.collectionName||'',thumb:r.artworkUrl100,cover:String(r.artworkUrl100).replace(/\/\d+x\d+bb\./,'/600x600bb.')})}}
+ return out.filter(r=>/^https:\/\//.test(r.cover)).slice(0,14)}
+let pickState=null;
+async function artPicker(akey){
+ const al=albums.get(akey);if(!al)return;const t=byId.get(al.ids[0]);if(!t)return;
+ if(!canWeb()){toast('La ricerca online funziona nell\'app installata');return}
+ const single=al.ids.length===1;const a0=splitArtists(t.artist)[0]||'';
+ pickState={akey,q:((isUnknown(a0)?'':a0+' ')+(single?t.title:al.name)).trim(),res:[],single};
+ const sh=$('#sheet');sh.hidden=false;
+ sh.innerHTML=`<div class="dlg-card wide" role="dialog" aria-modal="true" aria-label="Scegli la copertina"><h3>Scegli la canzone giusta</h3><label class="sbox">${ic('search')}<input id="pkq" type="search" value="${esc(pickState.q)}" aria-label="Cerca nel catalogo"></label><div class="pk-list" id="pkl"></div>${single?`<label class="pk-ren"><input type="checkbox" id="pkren" checked> Usa anche titolo e artista ufficiali</label>`:''}<div class="dlg-btns"><button class="btn ghost" data-act="sheetclose">Chiudi</button></div></div>`;
+ runPick()}
+async function runPick(){const l=$('#pkl');if(!l||!pickState)return;l.innerHTML='<div class="muted" style="padding:12px">Cerco…</div>';const q=pickState.q;const res=await pickSearch(q);if(!pickState||pickState.q!==q)return;pickState.res=res;
+ l.innerHTML=res.length?res.map((r,i)=>`<button class="pk" data-pk="${i}">${PWA?`<img src="${esc(r.thumb)}" alt="" loading="lazy">`:`<span class="cv s48">${ic('note')}</span>`}<span class="tt"><b>${esc(r.title)}</b><small>${esc(r.artist)}${r.album?' · '+esc(r.album):''}</small></span></button>`).join(''):'<div class="muted" style="padding:12px">Nessun risultato: prova a scrivere titolo e artista in un altro modo.</div>'}
+const runPickLater=debounce(()=>runPick(),700);
+async function choosePick(i){const ps=pickState;const r=ps&&ps.res[i];if(!r)return;const al=albums.get(ps.akey);if(!al)return;
+ toast('Applico la copertina…');let key=ps.akey;
+ if(ps.single&&$('#pkren')?.checked){key=applyMeta(al,{title:r.title,artist:r.artist},true);const t=byId.get(al.ids[0]);if(t)t.edited=true}
+ let ok=false;if(r.ref)ok=await applyArt(key,{url:r.cover});else{const img=await webImage(r.cover);ok=!!img&&await applyArt(key,img)}
+ closeSheet();pickState=null;reindex();saveLib();saveState();render();updateNow();toast(ok?'Fatto: copertina e nome aggiornati':'Non sono riuscito a scaricare questa copertina')}
 let artTarget=null;
 function pickArt(akey){artTarget=akey;$('#artIn').click()}
 
@@ -1069,13 +1110,13 @@ function openMenu(x,y,items,title){
 function closeMenu(){const m=$('#menu');m.hidden=true;m._items=null}
 function trackMenu(id,x,y,o={}){
  const t=byId.get(id);if(!t)return;const on=likeSet.has(id);
- const items=[{label:'Aggiungi alla coda',icon:'addq',fn:()=>addQueue([id])},{label:'Riproduci dopo',icon:'next1',fn:()=>addQueue([id],true)},{label:'Aggiungi a playlist',icon:'plus',fn:()=>plMenu([id],x,y),keep:true},{label:on?'Rimuovi da Brani preferiti':'Aggiungi a Brani preferiti',icon:on?'heartF':'heart',fn:()=>toggleLike(id)},'-',{label:'Vai all\'artista',icon:'user',fn:()=>go('artist:'+(splitArtists(t.artist)[0]||t.artist))},{label:'Vai all\'album',icon:'disc',fn:()=>go('album:'+t.albumKey)},{label:'Modifica informazioni',icon:'edit',fn:()=>editTrack(id)},{label:'Cambia copertina',icon:'upload',fn:()=>pickArt(t.albumKey)},...(canWeb()?[{label:'Cerca copertina online',icon:'search',fn:()=>fetchMissingCovers(true,t.albumKey)}]:[])];
+ const items=[{label:'Aggiungi alla coda',icon:'addq',fn:()=>addQueue([id])},{label:'Riproduci dopo',icon:'next1',fn:()=>addQueue([id],true)},{label:'Aggiungi a playlist',icon:'plus',fn:()=>plMenu([id],x,y),keep:true},{label:on?'Rimuovi da Brani preferiti':'Aggiungi a Brani preferiti',icon:on?'heartF':'heart',fn:()=>toggleLike(id)},'-',{label:'Vai all\'artista',icon:'user',fn:()=>go('artist:'+(splitArtists(t.artist)[0]||t.artist))},{label:'Vai all\'album',icon:'disc',fn:()=>go('album:'+t.albumKey)},{label:'Modifica informazioni',icon:'edit',fn:()=>editTrack(id)},{label:'Cambia copertina',icon:'upload',fn:()=>pickArt(t.albumKey)},...(canWeb()?[{label:'Cerca copertina online',icon:'search',fn:()=>artPicker(t.albumKey)}]:[])];
  if(o.pl)items.push({label:'Rimuovi da questa playlist',icon:'trash',fn:()=>{const p=plById(o.pl);if(!p)return;p.ids.splice(o.i,1);saveState();render()}});
  items.push({label:'Rimuovi dalla libreria',icon:'trash',danger:true,fn:()=>removeTracks([id])});
  openMenu(x,y,items,t.title)}
 function plMenu(ids,x,y){const items=[{label:'Nuova playlist',icon:'plus',fn:()=>newPlaylist(ids,false)},...(st.pls.length?['-']:[]),...st.pls.map(p=>({label:p.name,icon:'list',fn:()=>addToPl(p.id,ids)}))];setTimeout(()=>openMenu(x,y,items,'Aggiungi a playlist'),0)}
 function ctxMenu(spec,x,y){const c=ctxOf(spec);if(!c)return;const items=[{label:'Aggiungi tutto alla coda',icon:'addq',fn:()=>addQueue(c.ids)},{label:'Aggiungi a playlist',icon:'plus',fn:()=>plMenu(c.ids,x,y),keep:true},{label:'Aggiungi tutto a Brani preferiti',icon:'heart',fn:()=>toggleLike(c.ids,true)}];
- if(c.kind==='Album'){const k=spec.slice(6);items.push('-',{label:'Cambia copertina',icon:'upload',fn:()=>pickArt(k)});if(canWeb())items.push({label:'Cerca copertina online',icon:'search',fn:()=>fetchMissingCovers(true,k)})}
+ if(c.kind==='Album'){const k=spec.slice(6);items.push('-',{label:'Cambia copertina',icon:'upload',fn:()=>pickArt(k)});if(canWeb())items.push({label:'Cerca copertina online',icon:'search',fn:()=>artPicker(k)})}
  if(c.pl)items.push('-',{label:'Modifica nome e descrizione',icon:'edit',fn:()=>editPl(c.pl.id)},{label:'Elimina playlist',icon:'trash',danger:true,fn:()=>delPl(c.pl.id)});
  openMenu(x,y,items,c.name)}
 function dialog({title,body='',ok='OK',cancel='Annulla',danger=false,wide=false}){return new Promise(res=>{const d=$('#dlg');d.innerHTML=`<form class="dlg-card${wide?' wide':''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3><div class="dlg-body">${body}</div><div class="dlg-btns">${cancel?`<button type="button" class="btn ghost" data-r="0">${esc(cancel)}</button>`:''}<button type="submit" class="btn ${danger?'danger':'pri'}">${esc(ok)}</button></div></form>`;d.hidden=false;const f=d.querySelector('form');const fin=v=>{d.hidden=true;d.innerHTML='';res(v)};f.onsubmit=e=>{e.preventDefault();const o={};$$('[name]',f).forEach(i=>o[i.name]=i.value);fin(o)};d.onclick=e=>{if(e.target===d||e.target.closest('[data-r="0"]'))fin(null)};d.onkeydown=e=>{if(e.key==='Escape')fin(null)};setTimeout(()=>(f.querySelector('input')||f.querySelector('[type=submit]'))?.focus(),30)})}
@@ -1157,6 +1198,7 @@ document.addEventListener('click',e=>{
  const sl=tg.closest('[data-sleep]');if(sl){const v=sl.dataset.sleep;P.sleepEnd=v==='end';P.sleep=v==='0'||v==='end'?null:Date.now()+(+v)*60000;$('#sheet')._redraw?.();updateNow();if(v!=='0')toast(v==='end'?'Stop alla fine del brano':`Stop tra ${v} minuti`);return}
  const sp=tg.closest('[data-speed]');if(sp){st.s.speed=+sp.dataset.speed;audio.playbackRate=audio.defaultPlaybackRate=st.s.speed;saveState();$('#sheet')._redraw?.();updateNow();return}
  const ep=tg.closest('[data-eqp]');if(ep){st.s.eq=EQP[ep.dataset.eqp].slice();st.s.eqOn=true;saveState();ensureEQ();applyEQ();$('#sheet')._redraw?.();updateNow();return}
+ const pk=tg.closest('[data-pk]');if(pk){choosePick(+pk.dataset.pk);return}
  const fb=$('#sheet')._fb;
  if(fb&&tg.closest('[data-fbdir]')){fb.set(fb.get().replace(/[\\/]+$/,'')+'/'+tg.closest('[data-fbdir]').dataset.fbdir);return}
  if(fb&&tg.closest('[data-fbgo]')){fb.set(tg.closest('[data-fbgo]').dataset.fbgo);return}
@@ -1166,7 +1208,7 @@ document.addEventListener('click',e=>{
 });
 function iosSheet(){const sh=$('#sheet');const share='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
  sh.innerHTML=`<div class="dlg-card" role="dialog" aria-modal="true" aria-label="Aggiungi Onda alla schermata Home"><h3>Aggiungi Onda alla Home</h3><ol class="steps"><li>Apri questa pagina in <b>Safari</b> (non in un'altra app).</li><li>Tocca il tasto <b>Condividi</b> ${share} in basso.</li><li>Scorri e scegli <b>«Aggiungi alla schermata Home»</b>, poi <b>Aggiungi</b>.</li><li>Apri <b>Onda</b> dall'icona e importa lì i brani: restano salvati nell'app.</li></ol><p class="hint" style="margin-top:14px">L'app sulla Home ha una memoria sua: i brani importati qui in Safari non vengono copiati lì.</p><div class="dlg-btns"><button class="btn pri" data-act="sheetclose">Ho capito</button></div></div>`;sh.hidden=false}
-function closeSheet(){const s=$('#sheet');s.hidden=true;s.innerHTML='';s._fb=null;s._redraw=null}
+function closeSheet(){pickState=null;const s=$('#sheet');s.hidden=true;s.innerHTML='';s._fb=null;s._redraw=null}
 const ACTS={
  back:()=>{if(nav.i>0){nav.i--;render()}},fwd:()=>{if(nav.i<nav.stack.length-1){nav.i++;render()}},
  play:()=>togglePlay(),next:()=>next(),prev:()=>prev(),shuffle:()=>{toggleShuffle();if(['album','artist','pl','liked','songs'].includes(curView().v))$$('.acts .tg').forEach(b=>b.classList.toggle('on',st.s.shuffle))},repeat:()=>cycleRepeat(),
@@ -1196,6 +1238,7 @@ document.addEventListener('input',e=>{const t=e.target;
  if(t.id==='nameIn'){st.s.name=t.value.trim()||'Onda';saveState();$$('.brand span').forEach(s=>s.textContent=st.s.name);applyIconLater();updatePlayIcons();return}
  if(t.id==='accentIn'){st.s.accent=t.value;applyTheme();saveState();applyIconLater();return}
  if(t.dataset.eqb!=null){st.s.eq[+t.dataset.eqb]=+t.value;st.s.eqOn=true;saveState();ensureEQ();applyEQ();t.previousElementSibling.textContent=`${t.value>0?'+':''}${t.value} dB`;return}
+ if(t.id==='pkq'){if(pickState){pickState.q=t.value.trim();if(pickState.q)runPickLater()}return}
  if(t.id==='plq'){const q=t.value.trim().toLowerCase();const p=plById(t.dataset.pl);const box=$('#plres');if(!q||!p){box.innerHTML='';return}const m=s=>String(s||'').toLowerCase().includes(q);const ids=tracks.filter(x=>(m(x.title)||m(x.artist)||m(x.album))&&!p.ids.includes(x.id)).slice(0,30).map(x=>x.id);box.innerHTML=ids.length?`<div class="tbl noal">${ids.map(id=>{const x=byId.get(id);return`<div class="tr" style="grid-template-columns:minmax(0,1fr) auto">`+`<span class="c-t">${cv(tCover(x),'s40')}<span class="tt"><b>${esc(x.title)}</b><small>${esc(x.artist)}</small></span></span><button class="btn ghost sm" data-addpl="${esc(id)}">Aggiungi</button></div>`}).join('')}</div>`:'<div class="empty">Nessun brano trovato.</div>';hydrate(box)}
 });
 document.addEventListener('click',e=>{const b=e.target.closest('[data-addpl]');if(!b)return;const pid=$('#plq')?.dataset.pl;if(!pid)return;const p=plById(pid);p.ids.push(b.dataset.addpl);saveState();b.closest('.tr').remove();const sy=$('#main').scrollTop;render();$('#main').scrollTop=sy;toast(`Aggiunto a ${p.name}`)});

@@ -413,6 +413,7 @@ body.q #qp{display:block}
 <input type="file" id="fileIn" multiple accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" hidden>
 <input type="file" id="dirIn" webkitdirectory multiple hidden>
 <input type="file" id="logoIn" accept="image/*" hidden>
+<input type="file" id="artIn" accept="image/*" hidden>
 <script>
 {
 'use strict';
@@ -489,7 +490,7 @@ function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clea
 
 /* ---------- state ---------- */
 const ACCENTS=['#1ed760','#7c5cff','#2e77ff','#ff4d5e','#ff8a1f','#f5c518','#18c8c8','#ff5fb8'];
-const DEF=()=>({s:{name:'Onda',accent:'#1ed760',mode:'dark',dyn:true,icon:'wave',logo:null,folders:[],vol:.8,speed:1,eqOn:false,eq:[0,0,0,0,0],shuffle:false,repeat:'off',sort:{},libF:'all'},likes:[],pls:[],recent:[],recentT:[],hidden:[],plays:{},sess:null});
+const DEF=()=>({s:{name:'Onda',accent:'#1ed760',mode:'dark',dyn:true,icon:'wave',logo:null,folders:[],vol:.8,speed:1,autoArt:true,eqOn:false,eq:[0,0,0,0,0],shuffle:false,repeat:'off',sort:{},libF:'all'},likes:[],pls:[],recent:[],recentT:[],hidden:[],plays:{},sess:null});
 let st=DEF(),lib=[],tracks=[],byId=new Map(),albums=new Map(),artists=new Map(),likeSet=new Set();
 let desk=null,inApp=false,fsOK=false,permState='unavailable',platform='',instState='unavailable';
 const DATA='~/.onda-musica';
@@ -522,6 +523,7 @@ const coverPending=new Map();
 function getCover(key){
  if(!key)return Promise.resolve(null);
  if(coverURL.has(key))return Promise.resolve(coverURL.get(key));
+ if(st.coverUrls&&st.coverUrls[key]){coverURL.set(key,st.coverUrls[key]);return Promise.resolve(st.coverUrls[key])}
  if(coverPending.has(key))return coverPending.get(key);
  const p=(async()=>{let b=null;
   if(fsOK){try{b=new Blob([await desk.fs.readFile(`${DATA}/covers/${key}.jpg`)],{type:'image/jpeg'})}catch(e){}}
@@ -633,6 +635,7 @@ async function importFiles(list){
  }
  progress(false);busy=false;reindex();saveLib();saveState();refresh();
  toast(`${plural(added,'brano aggiunto','brani aggiunti')}${skipped?` · ${skipped} già presenti o non validi`:''}`);
+ if(added)setTimeout(()=>fetchMissingCovers(false),3200);
  if(!idb)setTimeout(()=>toast('Attenzione: qui i brani restano solo finché la pagina è aperta'),3200);
 }
 
@@ -652,8 +655,60 @@ async function scanFolders(manual){
   try{const u8=await desk.fs.readFile(p);const blob=new Blob([u8],{type:MIME[ext(p)]||'audio/mpeg'});const t=await buildTrack(u8,baseName(p),blob);t.id=uniqId(t.id);t.src='fs';t.path=p;lib.push(t);byId.set(t.id,t);added++;if(added%20===0){reindex();refresh();saveLib()}}catch(e){console.warn(p,e);fail++}
  }
  progress(false);busy=false;reindex();saveLib();refresh();
+ if(added)setTimeout(()=>fetchMissingCovers(false),3200);
  if(manual||added||removed)toast(`Libreria aggiornata: +${added}${removed?` · −${removed}`:''}${fail?` · ${fail} non letti`:''}`);
 }
+
+/* ---------- copertine online ---------- */
+const PWA=true;
+const norm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\(.*?\)|\[.*?\]/g,'').replace(/\s(feat|ft)\.?\s.*$/,'').replace(/[^a-z0-9]+/g,' ').trim();
+const canWeb=()=>(inApp&&fsOK&&!!desk?.childProcess)||PWA;
+let jpN=0;
+function jsonp(url){return new Promise(res=>{const cb='__ondaJ'+(++jpN);let fin=false;const sc=document.createElement('script');const done=v=>{if(fin)return;fin=true;try{delete window[cb]}catch(e){window[cb]=undefined}sc.remove();res(v)};window[cb]=d=>done(d);sc.onerror=()=>done(null);setTimeout(()=>done(null),12000);sc.src=url+'&callback='+cb;document.head.appendChild(sc)})}
+let homeDir=null;
+async function webJSON(url){try{
+ if(inApp&&fsOK&&desk?.childProcess){const r=await desk.childProcess.exec(`curl -sL --max-time 12 "${url}"`,{timeout:20000});if(r.code!==0||!r.stdout)return null;return JSON.parse(r.stdout)}
+ if(PWA)return await jsonp(url)}catch(e){console.warn('art',e)}return null}
+async function webImage(url){try{
+ if(inApp&&fsOK&&desk?.childProcess){if(!homeDir)homeDir=String(await desk.os.homedir()).replace(/\\/g,'/');await desk.fs.mkdir(DATA,{recursive:true});const r=await desk.childProcess.exec(`curl -sL --max-time 15 -o "${homeDir}/.onda-musica/art-tmp.jpg" "${url}"`,{timeout:20000});if(r.code!==0)return null;const u8=await desk.fs.readFile(`${DATA}/art-tmp.jpg`);return u8.length>500?{bytes:u8}:null}
+ if(PWA){try{const r=await fetch(url,{mode:'cors'});if(r.ok){const b=new Uint8Array(await r.arrayBuffer());if(b.length>500)return{bytes:b}}}catch(e){}return{url}}}catch(e){console.warn('art',e)}return null}
+function sim(a,b){a=norm(a);b=norm(b);if(!a||!b)return 0;if(a===b)return 1;if(a.includes(b)||b.includes(a))return .8;const A=new Set(a.split(' ')),B=b.split(' ');return B.filter(w=>A.has(w)).length/Math.max(A.size,B.length)}
+async function findArt(al){
+ const artist=splitArtists(al.artist)[0]||al.artist;const t0=byId.get(al.ids[0]);if(!t0)return null;
+ const tries=[{entity:'album',term:artist+' '+al.name,name:al.name,k:'collectionName'},{entity:'song',term:artist+' '+t0.title,name:t0.title,k:'trackName'}];
+ for(const q of tries){
+  const url=`https://itunes.apple.com/search?term=${encodeURIComponent(q.term).replace(/%20/g,'+')}&entity=${q.entity}&limit=8&country=it`;
+  const d=await webJSON(url);let best=null,bs=0;
+  for(const r of (d&&d.results)||[]){const sa=sim(r.artistName,artist);if(sa<.5)continue;const sc=sa*.4+sim(r[q.k],q.name)*.6;if(sc>bs){bs=sc;best=r}}
+  if(best&&bs>=.6&&best.artworkUrl100)return String(best.artworkUrl100).replace(/\/\d+x\d+bb\./,'/600x600bb.');
+ }
+ return null}
+async function applyArt(akey,img){
+ const ck='w'+akey.slice(0,10)+Date.now().toString(36);let col=null;
+ if(img.bytes){const r=await processCover(img.bytes,'image/jpeg').catch(()=>null);if(!r)return false;await putCover(ck,r.blob);col=r.col}
+ else if(img.url){st.coverUrls=st.coverUrls||{};st.coverUrls[ck]=img.url;coverURL.set(ck,img.url)}
+ else return false;
+ for(const t of lib)if(t.albumKey===akey){t.cover=ck;t.col=col}
+ if(col)coverCol.set(ck,col);return true}
+let artBusy=false;
+async function fetchMissingCovers(manual=false,onlyKey=null){
+ if(artBusy||busy)return;
+ if(!canWeb()){if(manual||onlyKey)toast('La ricerca online delle copertine funziona nell\'app installata');return}
+ if(!manual&&!onlyKey&&st.s.autoArt===false)return;
+ if(PWA&&!navigator.onLine){if(manual||onlyKey)toast('Serve una connessione a internet');return}
+ const now=Date.now();st.artTried=st.artTried||{};
+ const list=[...albums.values()].filter(a=>onlyKey?a.key===onlyKey:(!a.cover&&(splitArtists(a.artist)[0]||'')!=='Artista sconosciuto'&&(manual||!st.artTried[a.key]||now-st.artTried[a.key]>7*864e5)));
+ if(!list.length){if(manual)toast('Tutte le copertine sono già a posto');return}
+ artBusy=true;let found=0;
+ try{for(let i=0;i<list.length;i++){const a=list[i];if(list.length>1)progress(true,`Cerco le copertine ${i+1} di ${list.length}`,a.name,i/list.length);
+  st.artTried[a.key]=now;const url=await findArt(a);if(!url)continue;const img=await webImage(url);if(!img)continue;
+  if(await applyArt(a.key,img)){found++;if(found%5===0){reindex();refresh()}}}}
+ finally{progress(false);artBusy=false}
+ reindex();saveLib();saveState();refresh();updateNow();
+ if(manual||onlyKey||found)toast(found?plural(found,'copertina trovata','copertine trovate'):'Nessuna copertina trovata online');
+}
+let artTarget=null;
+function pickArt(akey){artTarget=akey;$('#artIn').click()}
 
 /* ---------- player ---------- */
 const audio=new Audio();audio.preload='auto';
@@ -871,7 +926,8 @@ function settingsView(){const s=st.s;
  <div class="fld"><span>Nome dell'app</span><input class="txt" id="nameIn" value="${esc(s.name)}" maxlength="30"></div>
  <div class="fld"><span>Icona</span>${seg('icon',[['wave','Onde'],['letter','Iniziale'],['disc','Vinile'],['image','Immagine']])}</div>
  <div class="fld"><div class="iconprev"><img id="iconPrev" src="${(()=>{try{return drawIcon(144).toDataURL()}catch(e){return''}})()}" alt="Anteprima icona"><span class="muted" style="font-size:14px">${s.icon==='image'?(s.logo?'La tua immagine':'Scegli un\'immagine'):'Usa il colore principale'}</span></div>${s.icon==='image'?`<button class="btn ghost sm" data-act="pickLogo">${ic('upload')}Scegli immagine</button>`:''}</div></section>
- <section><h3>La tua musica</h3>${music}<div class="fld" style="margin-top:10px"><span>${plural(tracks.length,'brano','brani')} · ${plural(albums.size,'album','album')} · ${plural(artists.size,'artista','artisti')}</span>${tracks.length?`<button class="btn ghost sm" data-act="clearlib">${ic('trash')}Svuota libreria</button>`:''}</div></section>
+ <section><h3>La tua musica</h3>${music}<div class="fld" style="margin-top:6px"><span>Cerca le copertine mancanti online</span>${canWeb()?`<span class="sw"><button class="btn ghost sm" data-act="artnow">${ic('search')}Cerca ora</button><button class="tog${s.autoArt!==false?' on':''}" data-toggle="autoArt" aria-label="Copertine automatiche" aria-pressed="${s.autoArt!==false}"></button></span>`:'<span class="muted" style="font-size:14px">Disponibile nell\'app installata</span>'}</div><p class="hint">Per i brani senza copertina Onda la cerca da sola nel catalogo di iTunes, usando artista e titolo. Puoi anche cambiarla a mano dal menu «…» di un brano o di un album.</p>
+ <div class="fld" style="margin-top:10px"><span>${plural(tracks.length,'brano','brani')} · ${plural(albums.size,'album','album')} · ${plural(artists.size,'artista','artisti')}</span>${tracks.length?`<button class="btn ghost sm" data-act="clearlib">${ic('trash')}Svuota libreria</button>`:''}</div></section>
  <section><h3>Installazione</h3>${inst}</section>
  <section><h3>Backup di playlist e preferiti</h3><p class="hint">Copia il codice su un dispositivo e incollalo sull'altro per avere le stesse playlist (i brani vengono riconosciuti da titolo, artista e album).</p><div class="sw"><button class="btn ghost sm" data-act="copybackup">Copia backup</button></div><textarea class="txt" id="bkIn" placeholder="Incolla qui un backup…" style="margin-top:10px"></textarea><div class="sw" style="margin-top:8px"><button class="btn ghost sm" data-act="loadbackup">Ripristina backup</button></div></section>
  <section><h3>Scorciatoie da tastiera</h3><div class="keys"><kbd>Spazio</kbd><span>Play / pausa</span><kbd>Ctrl/⌘ + → / ←</kbd><span>Brano successivo / precedente</span><kbd>→ / ←</kbd><span>Avanti / indietro di 5 secondi</span><kbd>Ctrl/⌘ + ↑ / ↓</kbd><span>Volume</span><kbd>S</kbd><span>Casuale</span><kbd>R</kbd><span>Ripeti</span><kbd>L</kbd><span>Mi piace</span><kbd>Q</kbd><span>Coda</span><kbd>/</kbd><span>Cerca</span></div></section></div>`}
@@ -951,12 +1007,13 @@ function openMenu(x,y,items,title){
 function closeMenu(){const m=$('#menu');m.hidden=true;m._items=null}
 function trackMenu(id,x,y,o={}){
  const t=byId.get(id);if(!t)return;const on=likeSet.has(id);
- const items=[{label:'Aggiungi alla coda',icon:'addq',fn:()=>addQueue([id])},{label:'Riproduci dopo',icon:'next1',fn:()=>addQueue([id],true)},{label:'Aggiungi a playlist',icon:'plus',fn:()=>plMenu([id],x,y),keep:true},{label:on?'Rimuovi da Brani preferiti':'Aggiungi a Brani preferiti',icon:on?'heartF':'heart',fn:()=>toggleLike(id)},'-',{label:'Vai all\'artista',icon:'user',fn:()=>go('artist:'+(splitArtists(t.artist)[0]||t.artist))},{label:'Vai all\'album',icon:'disc',fn:()=>go('album:'+t.albumKey)},{label:'Modifica informazioni',icon:'edit',fn:()=>editTrack(id)}];
+ const items=[{label:'Aggiungi alla coda',icon:'addq',fn:()=>addQueue([id])},{label:'Riproduci dopo',icon:'next1',fn:()=>addQueue([id],true)},{label:'Aggiungi a playlist',icon:'plus',fn:()=>plMenu([id],x,y),keep:true},{label:on?'Rimuovi da Brani preferiti':'Aggiungi a Brani preferiti',icon:on?'heartF':'heart',fn:()=>toggleLike(id)},'-',{label:'Vai all\'artista',icon:'user',fn:()=>go('artist:'+(splitArtists(t.artist)[0]||t.artist))},{label:'Vai all\'album',icon:'disc',fn:()=>go('album:'+t.albumKey)},{label:'Modifica informazioni',icon:'edit',fn:()=>editTrack(id)},{label:'Cambia copertina',icon:'upload',fn:()=>pickArt(t.albumKey)},...(canWeb()?[{label:'Cerca copertina online',icon:'search',fn:()=>fetchMissingCovers(true,t.albumKey)}]:[])];
  if(o.pl)items.push({label:'Rimuovi da questa playlist',icon:'trash',fn:()=>{const p=plById(o.pl);if(!p)return;p.ids.splice(o.i,1);saveState();render()}});
  items.push({label:'Rimuovi dalla libreria',icon:'trash',danger:true,fn:()=>removeTracks([id])});
  openMenu(x,y,items,t.title)}
 function plMenu(ids,x,y){const items=[{label:'Nuova playlist',icon:'plus',fn:()=>newPlaylist(ids,false)},...(st.pls.length?['-']:[]),...st.pls.map(p=>({label:p.name,icon:'list',fn:()=>addToPl(p.id,ids)}))];setTimeout(()=>openMenu(x,y,items,'Aggiungi a playlist'),0)}
 function ctxMenu(spec,x,y){const c=ctxOf(spec);if(!c)return;const items=[{label:'Aggiungi tutto alla coda',icon:'addq',fn:()=>addQueue(c.ids)},{label:'Aggiungi a playlist',icon:'plus',fn:()=>plMenu(c.ids,x,y),keep:true},{label:'Aggiungi tutto a Brani preferiti',icon:'heart',fn:()=>toggleLike(c.ids,true)}];
+ if(c.kind==='Album'){const k=spec.slice(6);items.push('-',{label:'Cambia copertina',icon:'upload',fn:()=>pickArt(k)});if(canWeb())items.push({label:'Cerca copertina online',icon:'search',fn:()=>fetchMissingCovers(true,k)})}
  if(c.pl)items.push('-',{label:'Modifica nome e descrizione',icon:'edit',fn:()=>editPl(c.pl.id)},{label:'Elimina playlist',icon:'trash',danger:true,fn:()=>delPl(c.pl.id)});
  openMenu(x,y,items,c.name)}
 function dialog({title,body='',ok='OK',cancel='Annulla',danger=false,wide=false}){return new Promise(res=>{const d=$('#dlg');d.innerHTML=`<form class="dlg-card${wide?' wide':''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3><div class="dlg-body">${body}</div><div class="dlg-btns">${cancel?`<button type="button" class="btn ghost" data-r="0">${esc(cancel)}</button>`:''}<button type="submit" class="btn ${danger?'danger':'pri'}">${esc(ok)}</button></div></form>`;d.hidden=false;const f=d.querySelector('form');const fin=v=>{d.hidden=true;d.innerHTML='';res(v)};f.onsubmit=e=>{e.preventDefault();const o={};$$('[name]',f).forEach(i=>o[i.name]=i.value);fin(o)};d.onclick=e=>{if(e.target===d||e.target.closest('[data-r="0"]'))fin(null)};d.onkeydown=e=>{if(e.key==='Escape')fin(null)};setTimeout(()=>(f.querySelector('input')||f.querySelector('[type=submit]'))?.focus(),30)})}
@@ -1063,7 +1120,7 @@ const ACTS={
  addfolder:()=>folderBrowser(),rescan:()=>scanFolders(true),
  grantfs:()=>requestFS(),manageperm:()=>{desk?.permissions?.manage().then(async()=>{await checkFS();if(fsOK)await afterFS();render()}).catch(e=>toast(e.message))},
  eqtoggle:()=>{st.s.eqOn=!st.s.eqOn;saveState();ensureEQ().then(applyEQ);$('#sheet')._redraw?.();updateNow()},
- qclear:()=>{P.up=[];renderQueue()},
+ qclear:()=>{P.up=[];renderQueue()},artnow:()=>fetchMissingCovers(true),
  clearlib:async()=>{const r=await dialog({title:'Svuotare la libreria?',body:'<p class="muted" style="margin:0">Vengono rimossi tutti i brani importati e l\'elenco dei brani. I file nelle tue cartelle non vengono toccati; playlist e preferiti restano.</p>',ok:'Svuota',danger:true});if(!r)return;for(const t of lib)if(t.src==='idb')await idel('files',t.id);lib=[];st.s.folders=[];st.hidden=[];audio.pause();P.cur=null;P.ctx=[];P.up=[];reindex();saveLib();saveState();render();updateNow()},
  copybackup:()=>{const data={v:1,likes:st.likes.map(id=>keyOf(id)).filter(Boolean),pls:st.pls.map(p=>({name:p.name,desc:p.desc,ids:p.ids.map(keyOf).filter(Boolean)}))};const txt=JSON.stringify(data);(navigator.clipboard?.writeText(txt)||Promise.reject()).then(()=>toast('Backup copiato: incollalo sull\'altro dispositivo')).catch(()=>{$('#bkIn').value=txt;$('#bkIn').select();toast('Copia il testo selezionato')})},
  loadbackup:()=>{try{const d=JSON.parse($('#bkIn').value);const m=new Map(tracks.map(t=>[keyOf(t.id),t.id]));let n=0;for(const k of d.likes||[]){const id=m.get(k);if(id&&!likeSet.has(id)){st.likes.push(id);n++}}for(const p of d.pls||[]){let ex=st.pls.find(x=>x.name===p.name);if(!ex){ex={id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:String(p.name).slice(0,80),desc:String(p.desc||'').slice(0,200),ids:[],created:Date.now()};st.pls.push(ex)}for(const k of p.ids||[]){const id=m.get(k);if(id&&!ex.ids.includes(id))ex.ids.push(id)}}likeSet=new Set(st.likes);saveState();render();toast(`Backup ripristinato (${(d.pls||[]).length} playlist)`)}catch(e){toast('Il testo incollato non è un backup valido')}}
@@ -1084,6 +1141,7 @@ document.addEventListener('change',e=>{const t=e.target;
  if(t.classList.contains('seek')){const d=audio.duration||0;if(d)audio.currentTime=d*t.value/1000;seeking=false;return}
  if(t.id==='sortSel'){st.s.sort.songs=t.value;st.s.sort.songs_rev=false;saveState();render();return}
  if(t.id==='fileIn'||t.id==='dirIn'){const fs=[...t.files];t.value='';importFiles(fs);return}
+ if(t.id==='artIn'){const f=t.files[0];t.value='';if(!f||!artTarget)return;f.arrayBuffer().then(b=>applyArt(artTarget,{bytes:new Uint8Array(b)})).then(ok=>{if(!ok){toast('Immagine non valida');return}reindex();saveLib();saveState();render();updateNow();toast('Copertina aggiornata')});return}
  if(t.id==='logoIn'){const f=t.files[0];t.value='';if(!f)return;loadImage(f).then(img=>{if(!img){toast('Immagine non valida');return}const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');const m=Math.min(img.width,img.height);g.drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,256,256);st.s.logo=c.toDataURL('image/png');st.s.icon='image';saveState();loadLogo().then(()=>{applyIcon();render()})});return}
 });
 document.addEventListener('pointerup',()=>{if(seeking){const r=$$('input.seek').find(x=>x===document.activeElement);seeking=false;if(r){const d=audio.duration||0;if(d)audio.currentTime=d*r.value/1000}}});
@@ -1122,7 +1180,7 @@ async function afterFS(){
  const l=await loadJSON('library');if(Array.isArray(l)&&l.length>=lib.length)lib=l;
  await saveJSON('state',st);await saveJSON('library',lib);
  await loadLogo();applyTheme();reindex();render();applyIcon();updateNow();restoreSess();
- scanFolders(false);}
+ scanFolders(false).then(()=>setTimeout(()=>fetchMissingCovers(false),4000));}
 async function initDesktop(){
  let use=null;for(let i=0;i<40&&!use;i++){use=window.claude?.use;if(!use)await new Promise(r=>setTimeout(r,100))}
  if(!use)return;
@@ -1149,6 +1207,7 @@ async function boot(){
  await loadLogo();applyTheme();reindex();
  audio.volume=st.s.vol;updateVol();
  render();updateNow();renderSide();applyIcon();restoreSess();
+ setTimeout(()=>fetchMissingCovers(false),4000);
  if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(e=>console.warn('sw',e));
  if(standalone){try{navigator.storage?.persist?.()}catch(e){}}
  addEventListener('beforeinstallprompt',e=>{e.preventDefault();bip=e;instState='available';$('#instBtn').hidden=false;if(['home','settings'].includes(curView().v))render()});

@@ -577,7 +577,36 @@ function parseTags(u8){
  if(!t.title&&u8.length>128){const o=u8.length-128;if(u8[o]===84&&u8[o+1]===65&&u8[o+2]===71){const g=(a,b)=>dec('latin1',u8.subarray(o+a,o+b)).replace(/\0.*$/,'').trim();t.title=g(3,33);t.artist=t.artist||g(33,63);t.album=t.album||g(63,93);t.year=t.year||g(93,97)}}
  }catch(e){console.warn('tag',e)}
  return t}
-function fromName(n){let s=n.replace(/\.[^.]+$/,'').replace(/_/g,' ').trim();s=s.replace(/^\d{1,3}\s*[-.)]\s*/,'');const m=s.split(/\s+-\s+/);if(m.length>=2)return{artist:m[0].trim(),title:m.slice(1).join(' - ').trim()};return{title:s}}
+const YTJUNK=/official|visual|video|audio|lyric|letra|testo|oficial|prod\.?|music|clip|explicit|\bhd\b|\bhq\b|\bmv\b|remaster/i;
+function cleanYT(s){return String(s||'').replace(/[\(\[]([^\)\]]*)[\)\]]/g,(m,inner)=>YTJUNK.test(inner)?' ':m).replace(/#\S+/g,' ').replace(/\s{2,}/g,' ').trim()}
+function fromName(n){
+ let s=n.replace(/\.[^.]+$/,'').replace(/_/g,' ').replace(/\s*❌\s*/g,', ').trim();s=s.replace(/^\d{1,3}\s*[-.)]\s*/,'');
+ let m=s.split(/\s+-\s+/).map(x=>x.trim()).filter(Boolean);
+ if(m.length<2)return{title:cleanYT(s)||s};
+ let artist,title;
+ const sq=x=>x.toLowerCase().replace(/[^a-z0-9]/g,'');
+ const last=m[m.length-1],first=sq(splitArtists(m[0].replace(/,/g,';'))[0]||m[0]);
+ const isChan=m.length>=3&&(/vevo|official|topic|records|music|letra|lyric|visual|\btv\b|channel|entertainment/i.test(last)||(first&&(sq(last).includes(first)||first.includes(sq(last))))||/[\(\[][^\)\]]*(official|visual|video|audio|lyric)/i.test(m.slice(1,-1).join(' ')));
+ if(isChan){m.pop();artist=m[0];title=m.slice(1).join(' - ')}
+ else if(m.length>=3){artist=m[0];title=m.slice(1).join(' - ')}
+ else if(/vevo$|official|\btopic$/i.test(m[1])){artist=m[1].replace(/vevo$/i,'').replace(/\s*official\s*/i,' ').replace(/\s*-?\s*topic$/i,'').trim();title=m[0]}
+ else if(m[0].toLowerCase().includes(m[1].toLowerCase())&&m[0].length>m[1].length){artist=m[1];title=m[0]}
+ else{artist=m[0];title=m[1]}
+ title=cleanYT(title);
+ const ft=title.match(/\s*\(?\b(?:feat|ft)\.?\s+([^)]+?)\)?\s*$/i);
+ if(ft){title=title.slice(0,ft.index).trim();const extra=ft[1].replace(/[_\s]+$/,'').trim();if(extra)artist=artist+', '+extra}
+ return{artist:artist.replace(/\s{2,}/g,' ').trim(),title:title.replace(/[_\s]+$/,'').trim()||s}}
+function fixYTNames(){
+ if(st.migYT)return false;let n=0;
+ for(const t of lib){
+  if(t.edited||t.tagged)continue;
+  const raw=t.path?baseName(t.path):`${t.artist} - ${t.title}.mp3`;
+  if(!(YTJUNK.test(t.title)||YTJUNK.test(t.artist)||/\s-\s/.test(t.title)||/❌/.test(t.artist)||(t.artist.toLowerCase().includes(t.title.toLowerCase())&&t.artist.length>t.title.length+3)))continue;
+  const f=fromName(raw);if(!f.artist||!f.title)continue;
+  const oldTitle=t.title;t.title=f.title;t.artist=f.artist;
+  if(!t.album||t.album===oldTitle)t.album=f.title;
+  t.albumKey=hash(((t.albumArtist||splitArtists(t.artist)[0]||t.artist)+'|'+t.album).toLowerCase());n++}
+ st.migYT=1;if(n){st.artTried={};reindex();saveLib()}saveState();return n>0}
 function splitArtists(a){return String(a||'').split(/\s*(?:;|\/|,|\sfeat\.?\s|\sft\.?\s|\sfeaturing\s)\s*/i).map(x=>x.trim()).filter(Boolean)}
 
 /* ---------- media processing ---------- */
@@ -593,7 +622,7 @@ async function buildTrack(u8,name,blob){
  let cover=null,col=null;
  if(tg.pic){const ck=tg.album?albumKey:id;if(coverCol.has(ck)){cover=ck;col=coverCol.get(ck)}else{const r=await processCover(tg.pic.data,tg.pic.mime).catch(()=>null);if(r){await putCover(ck,r.blob);cover=ck;col=r.col;coverCol.set(ck,col)}}}
  let dur=await probeDur(blob);if(!dur&&tg.len)dur=tg.len;
- return{id,title,artist,album,albumArtist:aa,albumKey,year:tg.year||'',no:tg.no||0,disc:tg.disc||0,genre:tg.genre||'',dur,cover,col,size:blob.size,added:Date.now()}}
+ return{tagged:!!(tg.title&&tg.artist),id,title,artist,album,albumArtist:aa,albumKey,year:tg.year||'',no:tg.no||0,disc:tg.disc||0,genre:tg.genre||'',dur,cover,col,size:blob.size,added:Date.now()}}
 
 /* ---------- indexing ---------- */
 const tCover=t=>t.cover||albums.get(t.albumKey)?.cover||null;
@@ -626,7 +655,7 @@ async function importFiles(list){
   try{
    const u8=new Uint8Array(await f.arrayBuffer());const blob=new Blob([u8],{type:f.type||MIME[ext(f.name)]||'audio/mpeg'});
    const t=await buildTrack(u8,f.name,blob);
-   const ex=byId.get(t.id);if(ex&&ex.size===t.size){skipped++;if(st.hidden.includes(ex.id)){st.hidden=st.hidden.filter(x=>x!==ex.id)}continue}
+   const same=byId.get(t.id);const ex=(same&&same.size===t.size&&same)||lib.find(x=>x.src==='idb'&&x.size===t.size&&x.title===t.title&&x.artist===t.artist);if(ex){skipped++;if(st.hidden.includes(ex.id)){st.hidden=st.hidden.filter(x=>x!==ex.id)}continue}
    t.id=uniqId(t.id);t.src='idb';
    await iput('files',t.id,blob);
    lib.push(t);byId.set(t.id,t);added++;
@@ -1018,7 +1047,7 @@ function ctxMenu(spec,x,y){const c=ctxOf(spec);if(!c)return;const items=[{label:
  openMenu(x,y,items,c.name)}
 function dialog({title,body='',ok='OK',cancel='Annulla',danger=false,wide=false}){return new Promise(res=>{const d=$('#dlg');d.innerHTML=`<form class="dlg-card${wide?' wide':''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3><div class="dlg-body">${body}</div><div class="dlg-btns">${cancel?`<button type="button" class="btn ghost" data-r="0">${esc(cancel)}</button>`:''}<button type="submit" class="btn ${danger?'danger':'pri'}">${esc(ok)}</button></div></form>`;d.hidden=false;const f=d.querySelector('form');const fin=v=>{d.hidden=true;d.innerHTML='';res(v)};f.onsubmit=e=>{e.preventDefault();const o={};$$('[name]',f).forEach(i=>o[i.name]=i.value);fin(o)};d.onclick=e=>{if(e.target===d||e.target.closest('[data-r="0"]'))fin(null)};d.onkeydown=e=>{if(e.key==='Escape')fin(null)};setTimeout(()=>(f.querySelector('input')||f.querySelector('[type=submit]'))?.focus(),30)})}
 async function editTrack(id){const t=byId.get(id);if(!t)return;const r=await dialog({title:'Modifica informazioni',body:['title:Titolo','artist:Artista','album:Album','albumArtist:Artista dell\'album','year:Anno','no:Numero traccia'].map(x=>{const[k,l]=x.split(':');return`<label>${l}<input class="txt" name="${k}" value="${esc(t[k]||'')}"></label>`}).join(''),ok:'Salva'});if(!r)return;
- t.title=r.title.trim()||t.title;t.artist=r.artist.trim()||t.artist;t.album=r.album.trim()||t.album;t.albumArtist=r.albumArtist.trim();t.year=r.year.trim();t.no=parseInt(r.no)||0;
+ t.edited=true;t.title=r.title.trim()||t.title;t.artist=r.artist.trim()||t.artist;t.album=r.album.trim()||t.album;t.albumArtist=r.albumArtist.trim();t.year=r.year.trim();t.no=parseInt(r.no)||0;
  t.albumKey=hash(((t.albumArtist||splitArtists(t.artist)[0]||t.artist)+'|'+t.album).toLowerCase());reindex();saveLib();render();updateNow();toast('Informazioni salvate')}
 async function editPl(pid){const p=plById(pid);if(!p)return;const r=await dialog({title:'Modifica playlist',body:`<label>Nome<input class="txt" name="name" value="${esc(p.name)}" maxlength="80"></label><label>Descrizione<input class="txt" name="desc" value="${esc(p.desc||'')}" maxlength="200"></label>`,ok:'Salva'});if(!r)return;p.name=r.name.trim()||p.name;p.desc=r.desc.trim();saveState();render()}
 async function delPl(pid){const p=plById(pid);if(!p)return;const r=await dialog({title:'Eliminare la playlist?',body:`<p class="muted" style="margin:0">«${esc(p.name)}» verrà eliminata. I brani restano nella libreria.</p>`,ok:'Elimina',danger:true});if(!r)return;st.pls=st.pls.filter(x=>x.id!==pid);st.recent=st.recent.filter(x=>x!=='pl:'+pid);saveState();go('home')}
@@ -1179,7 +1208,7 @@ async function afterFS(){
  const s=await loadJSON('state');if(s&&s.s){st=Object.assign(DEF(),s);st.s=Object.assign(DEF().s,s.s)}
  const l=await loadJSON('library');if(Array.isArray(l)&&l.length>=lib.length)lib=l;
  await saveJSON('state',st);await saveJSON('library',lib);
- await loadLogo();applyTheme();reindex();render();applyIcon();updateNow();restoreSess();
+ await loadLogo();applyTheme();reindex();if(fixYTNames())reindex();render();applyIcon();updateNow();restoreSess();
  scanFolders(false).then(()=>setTimeout(()=>fetchMissingCovers(false),4000));}
 async function initDesktop(){
  let use=null;for(let i=0;i<40&&!use;i++){use=window.claude?.use;if(!use)await new Promise(r=>setTimeout(r,100))}
@@ -1204,7 +1233,7 @@ async function boot(){
  idb=await openIDB();
  const s=await loadJSON('state');if(s&&s.s){st=Object.assign(DEF(),s);st.s=Object.assign(DEF().s,s.s)}
  const l=await loadJSON('library');if(Array.isArray(l))lib=l;
- await loadLogo();applyTheme();reindex();
+ await loadLogo();applyTheme();reindex();if(fixYTNames())reindex();
  audio.volume=st.s.vol;updateVol();
  render();updateNow();renderSide();applyIcon();restoreSess();
  setTimeout(()=>fetchMissingCovers(false),4000);

@@ -489,7 +489,7 @@ function rgb2hsl(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.mi
 function hsl2hex(h,s,l){const f=n=>{const k=(n+h*12)%12,a=s*Math.min(l,1-l);return l-a*Math.max(-1,Math.min(k-3,9-k,1))};return rgb2hex(f(0)*255,f(8)*255,f(4)*255)}
 const relDate=ts=>{if(!ts)return'';const d=Math.floor((Date.now()-ts)/864e5);if(d<1)return'oggi';if(d<2)return'ieri';if(d<7)return`${d} giorni fa`;if(d<30)return plural(Math.floor(d/7),'settimana fa','settimane fa');try{return new Date(ts).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'})}catch(e){return''}};
 const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const APPV='1.7';
+const APPV='1.8';
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 let bip=null;
 let toastT;
@@ -893,7 +893,8 @@ function refreshLikes(){$$('[data-tid] .lk, .lk[data-tid]').forEach(b=>{const id
 async function newPlaylist(ids=[],go_=true){const n=st.pls.length+1;const r=await dialog({title:'Crea playlist',body:`<label>Nome<input class="txt" name="name" value="La mia playlist n. ${n}" maxlength="80"></label><label>Descrizione (facoltativa)<input class="txt" name="desc" maxlength="200"></label>`,ok:'Crea'});if(!r)return null;const p={id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:(r.name||'').trim()||`La mia playlist n. ${n}`,desc:(r.desc||'').trim(),ids:ids.slice(),created:Date.now()};st.pls.unshift(p);saveState();if(go_)go({v:'pl',id:p.id});else renderSide();if(ids.length)toast(`Aggiunto a ${p.name}`);return p}
 function addToPl(pid,ids){const p=plById(pid);if(!p)return;const add=ids.filter(id=>!p.ids.includes(id));p.ids.push(...add);saveState();renderSide();toast(add.length?`Aggiunto a ${p.name}`:'Già presente nella playlist');if(curView().v==='pl'&&curView().id===pid)render()}
 function pushRecent(spec){st.recent=[spec,...st.recent.filter(x=>x!==spec)].slice(0,20);saveState()}
-function ctxOf(spec){
+function ctxOf(spec){const r=ctxOf0(spec);if(r){r.spec=spec;if(st.listCols&&st.listCols[spec])r.col=st.listCols[spec]}return r}
+function ctxOf0(spec){
  const i=spec.indexOf(':'),k=i<0?spec:spec.slice(0,i),v=i<0?'':spec.slice(i+1);
  if(k==='album'){const a=albums.get(v);return a&&{ids:a.ids,name:a.name,kind:'Album',sub:a.artist,cover:a.cover,col:a.col}}
  if(k==='artist'){const a=artists.get(v.toLowerCase());return a&&{ids:a.ids,name:a.name,kind:'Artista',sub:'Artista',cover:a.cover,col:a.col,round:true}}
@@ -902,7 +903,7 @@ function ctxOf(spec){
  if(k==='songs')return{ids:sortIds(tracks.map(t=>t.id),'songs'),name:'Tutti i brani',kind:'Playlist',sub:plural(tracks.length,'brano','brani'),all:true}
  return null}
 function plCovers(ids){const ks=[];for(const id of ids){const t=byId.get(id);const c=t&&tCover(t);if(c&&!ks.includes(c))ks.push(c);if(ks.length===4)break}return ks}
-function ctxCover(c,cls=''){if(!c)return cv(null,cls);if(c.liked)return`<div class="cv tile-liked ${cls}">${ic('heartF')}</div>`;if(c.all)return`<div class="cv tile-all ${cls}">${ic('note')}</div>`;if(c.pl){const ks=plCovers(c.ids);if(ks.length>=4)return`<div class="cv mos ${cls}">${ks.map(k=>cv(k)).join('')}</div>`;return ks.length?cv(ks[0],cls):`<div class="cv ${cls}">${ic('note')}</div>`}return cv(c.cover,cls,c.round)}
+function ctxCover(c,cls=''){if(!c)return cv(null,cls);if(c.spec&&st.listCovers&&st.listCovers[c.spec])return cv(st.listCovers[c.spec],cls);if(c.liked)return`<div class="cv tile-liked ${cls}">${ic('heartF')}</div>`;if(c.all)return`<div class="cv tile-all ${cls}">${ic('note')}</div>`;if(c.pl){const ks=plCovers(c.ids);if(ks.length>=4)return`<div class="cv mos ${cls}">${ks.map(k=>cv(k)).join('')}</div>`;return ks.length?cv(ks[0],cls):`<div class="cv ${cls}">${ic('note')}</div>`}return cv(c.cover,cls,c.round)}
 const cv=(key,cls='',round=false)=>`<div class="cv ${cls}${round?' rnd':''}"${key?` data-cover="${esc(key)}"`:''}>${ic(round?'user':'note')}</div>`;
 let io=null;
 function hydrate(root){if(!io)io=new IntersectionObserver(es=>{for(const e of es){if(!e.isIntersecting)continue;io.unobserve(e.target);paintCover(e.target)}},{rootMargin:'300px'});$$('[data-cover]',root).forEach(el=>{if(!el.dataset.done)io.observe(el)})}
@@ -962,9 +963,9 @@ const VIEWS={
   return heroCtx(c,`<div class="sub">${plural(a.ids.length,'brano','brani')} nella tua libreria</div>`)+actsBar('artist:'+a.name)+`<h2 class="sec">Popolari</h2>${table(pop,{name:a.name,spec:'artist:'+a.name})}<h2 class="sec">Album</h2><div class="row">${als.map(k=>card('album:'+k,{sub:albums.get(k)?.year||'Album'})).join('')}</div><h2 class="sec">Tutti i brani</h2>${table(sortIds(a.ids,'album'),{name:a.name,spec:'artist:'+a.name})}`},
  pl(v){const p=plById(v.id);if(!p)return notFound();const c=ctxOf('pl:'+p.id);const dur=c.ids.reduce((s,id)=>s+(byId.get(id)?.dur||0),0);
   return heroCtx(c,`${p.desc?`<div class="desc">${esc(p.desc)}</div>`:''}<div class="sub"><b>${esc(st.s.name)}</b> · ${plural(c.ids.length,'brano','brani')}${dur?`, ${fmtLong(dur)}`:''}</div>`)+actsBar('pl:'+p.id)+(c.ids.length?table(c.ids,{name:p.name,spec:'pl:'+p.id,pl:p.id}):`<div class="empty">${ic('note')}<div>Questa playlist è vuota. Cerca qui sotto o usa «Aggiungi a playlist» dal menu di un brano.</div></div>`)+`<h2 class="sec">Aggiungi brani</h2><div class="pad"><label class="sbox">${ic('search')}<input id="plq" type="search" placeholder="Cerca brani da aggiungere" data-pl="${esc(p.id)}" autocomplete="off"></label></div><div id="plres" style="margin-top:10px"></div>`},
- liked(){const c=ctxOf('liked');return heroCtx(c,`<div class="sub"><b>${esc(st.s.name)}</b> · ${plural(c.ids.length,'brano','brani')}</div>`)+actsBar('liked',false)+(c.ids.length?table(c.ids,{name:c.name,spec:'liked'}):`<div class="empty">${ic('heart')}<div>I brani a cui metti il cuore compaiono qui.</div></div>`)},
+ liked(){const c=ctxOf('liked');return heroCtx(c,`<div class="sub"><b>${esc(st.s.name)}</b> · ${plural(c.ids.length,'brano','brani')}</div>`)+actsBar('liked')+(c.ids.length?table(c.ids,{name:c.name,spec:'liked'}):`<div class="empty">${ic('heart')}<div>I brani a cui metti il cuore compaiono qui.</div></div>`)},
  songs(){const c=ctxOf('songs');const s=st.s.sort.songs||'added';const opts={added:'Data di aggiunta',title:'Titolo',artist:'Artista',album:'Album',dur:'Durata',plays:'Più ascoltati'};
-  return heroCtx(c,`<div class="sub">${plural(c.ids.length,'brano','brani')} · ${fmtLong(tracks.reduce((x,t)=>x+(t.dur||0),0))}</div>`)+actsBar('songs',false)+`<div class="tools"><select class="sel" id="sortSel" aria-label="Ordina">${Object.entries(opts).map(([k,l])=>`<option value="${k}"${k===s?' selected':''}>Ordina: ${l}</option>`).join('')}</select><button class="btn ghost sm" data-act="import">${ic('upload')}Importa brani</button>${fsOK?`<button class="btn ghost sm" data-act="rescan">${ic('refresh')}Aggiorna cartelle</button>`:''}</div>`+(c.ids.length?table(c.ids,{name:c.name,spec:'songs',sortKey:'songs'}):'')},
+  return heroCtx(c,`<div class="sub">${plural(c.ids.length,'brano','brani')} · ${fmtLong(tracks.reduce((x,t)=>x+(t.dur||0),0))}</div>`)+actsBar('songs')+`<div class="tools"><select class="sel" id="sortSel" aria-label="Ordina">${Object.entries(opts).map(([k,l])=>`<option value="${k}"${k===s?' selected':''}>Ordina: ${l}</option>`).join('')}</select><button class="btn ghost sm" data-act="import">${ic('upload')}Importa brani</button>${fsOK?`<button class="btn ghost sm" data-act="rescan">${ic('refresh')}Aggiorna cartelle</button>`:''}</div>`+(c.ids.length?table(c.ids,{name:c.name,spec:'songs',sortKey:'songs'}):'')},
  search(){const q=($('#q').value||'').trim().toLowerCase();
   if(!tracks.length)return welcome();
   if(!q){const gen={};for(const t of tracks){const g=t.genre||'';if(g){(gen[g]=gen[g]||[]).push(t.id)}}const gs=Object.entries(gen).sort((a,b)=>b[1].length-a[1].length).slice(0,12);
@@ -1115,7 +1116,8 @@ function trackMenu(id,x,y,o={}){
  items.push({label:'Rimuovi dalla libreria',icon:'trash',danger:true,fn:()=>removeTracks([id])});
  openMenu(x,y,items,t.title)}
 function plMenu(ids,x,y){const items=[{label:'Nuova playlist',icon:'plus',fn:()=>newPlaylist(ids,false)},...(st.pls.length?['-']:[]),...st.pls.map(p=>({label:p.name,icon:'list',fn:()=>addToPl(p.id,ids)}))];setTimeout(()=>openMenu(x,y,items,'Aggiungi a playlist'),0)}
-function ctxMenu(spec,x,y){const c=ctxOf(spec);if(!c)return;const items=[{label:'Aggiungi tutto alla coda',icon:'addq',fn:()=>addQueue(c.ids)},{label:'Aggiungi a playlist',icon:'plus',fn:()=>plMenu(c.ids,x,y),keep:true},{label:'Aggiungi tutto a Brani preferiti',icon:'heart',fn:()=>toggleLike(c.ids,true)}];
+function ctxMenu(spec,x,y){const c=ctxOf(spec);if(!c)return;const items=[{label:'Aggiungi tutto alla coda',icon:'addq',fn:()=>addQueue(c.ids)},{label:'Aggiungi a playlist',icon:'plus',fn:()=>plMenu(c.ids,x,y),keep:true},...(c.liked?[]:[{label:'Aggiungi tutto a Brani preferiti',icon:'heart',fn:()=>toggleLike(c.ids,true)}])];
+ if(c.liked||c.all||c.pl){items.push('-',{label:'Cambia copertina',icon:'upload',fn:()=>{artTarget={list:spec};$('#artIn').click()}});if(st.listCovers&&st.listCovers[spec])items.push({label:'Copertina originale',icon:'refresh',fn:()=>{delete st.listCovers[spec];if(st.listCols)delete st.listCols[spec];saveState();render()}})}
  if(c.kind==='Album'){const k=spec.slice(6);items.push('-',{label:'Cambia copertina',icon:'upload',fn:()=>pickArt(k)});if(canWeb())items.push({label:'Cerca copertina online',icon:'search',fn:()=>artPicker(k)})}
  if(c.pl)items.push('-',{label:'Modifica nome e descrizione',icon:'edit',fn:()=>editPl(c.pl.id)},{label:'Elimina playlist',icon:'trash',danger:true,fn:()=>delPl(c.pl.id)});
  openMenu(x,y,items,c.name)}
@@ -1246,6 +1248,7 @@ document.addEventListener('change',e=>{const t=e.target;
  if(t.classList.contains('seek')){const d=audio.duration||0;if(d)audio.currentTime=d*t.value/1000;seeking=false;return}
  if(t.id==='sortSel'){st.s.sort.songs=t.value;st.s.sort.songs_rev=false;saveState();render();return}
  if(t.id==='fileIn'||t.id==='dirIn'){const fs=[...t.files];t.value='';importFiles(fs);return}
+ if(t.id==='artIn'&&artTarget&&artTarget.list){const f=t.files[0];t.value='';const spec=artTarget.list;artTarget=null;if(!f)return;f.arrayBuffer().then(b=>processCover(new Uint8Array(b),f.type||'image/jpeg')).then(async r=>{if(!r){toast('Immagine non valida');return}const ck='l'+hash(spec).slice(0,8)+Date.now().toString(36);await putCover(ck,r.blob);st.listCovers=st.listCovers||{};st.listCols=st.listCols||{};st.listCovers[spec]=ck;st.listCols[spec]=r.col;saveState();render();toast('Copertina aggiornata')});return}
  if(t.id==='artIn'){const f=t.files[0];t.value='';if(!f||!artTarget)return;f.arrayBuffer().then(b=>applyArt(artTarget,{bytes:new Uint8Array(b)})).then(ok=>{if(!ok){toast('Immagine non valida');return}reindex();saveLib();saveState();render();updateNow();toast('Copertina aggiornata')});return}
  if(t.id==='logoIn'){const f=t.files[0];t.value='';if(!f)return;loadImage(f).then(img=>{if(!img){toast('Immagine non valida');return}const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');const m=Math.min(img.width,img.height);g.drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,256,256);st.s.logo=c.toDataURL('image/png');st.s.icon='image';saveState();loadLogo().then(()=>{applyIcon();render()})});return}
 });

@@ -489,7 +489,7 @@ function rgb2hsl(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.mi
 function hsl2hex(h,s,l){const f=n=>{const k=(n+h*12)%12,a=s*Math.min(l,1-l);return l-a*Math.max(-1,Math.min(k-3,9-k,1))};return rgb2hex(f(0)*255,f(8)*255,f(4)*255)}
 const relDate=ts=>{if(!ts)return'';const d=Math.floor((Date.now()-ts)/864e5);if(d<1)return'oggi';if(d<2)return'ieri';if(d<7)return`${d} giorni fa`;if(d<30)return plural(Math.floor(d/7),'settimana fa','settimane fa');try{return new Date(ts).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'})}catch(e){return''}};
 const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const APPV='2.4';
+const APPV='2.5';
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 let bip=null;
 let toastT;
@@ -906,21 +906,30 @@ async function crossfadeNext(xs,left){P.xf=true;const n=peekNext();if(!n){return
  audio=helper;ramp(main,1,0,left);
  await loadTrack(n.id,true,0,xs);renderQueue();
  setTimeout(()=>handBack(main,helper).catch(e=>console.warn('handback',e)).finally(()=>{P.xf=false}),left*1000+300)}
+const waitEv=(el,ev,ms)=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r(true)}};el.addEventListener(ev,f,{once:true});setTimeout(()=>{if(!d){d=true;r(false)}},ms)});
 async function handBack(main,helper){
  // the main player takes the new song back at the same point, so iOS keeps following one single player
- if(audio!==helper||!URLS.get(helper)||helper.paused&&helper.ended)return;
+ if(audio!==helper||!URLS.get(helper)||helper.ended)return;
  const url=URLS.get(helper),oldU=URLS.get(main);
- setGain(main,0);main.src=url;URLS.set(main,url);URLS.delete(helper);
+ const abort=()=>{try{main.pause();main.removeAttribute('src');main.load()}catch(e){}URLS.delete(main);setGain(main,1);if(oldU&&oldU!==url)URL.revokeObjectURL(oldU)};
+ setGain(main,0);main.src=url;URLS.set(main,url);
  main.defaultPlaybackRate=main.playbackRate=helper.playbackRate;try{main.preservesPitch=true}catch(e){}
- await new Promise(r=>{let ok=false;main.addEventListener('loadedmetadata',()=>{ok=true;r()},{once:true});setTimeout(r,4000)});
- try{main.currentTime=helper.currentTime+.08;await main.play()}catch(e){URLS.set(helper,url);URLS.delete(main);setGain(main,1);return}
- await new Promise(r=>{if(!main.paused&&main.readyState>2)return r();main.addEventListener('playing',r,{once:true});setTimeout(r,1500)});
- if(audio!==helper){main.pause();return}
- try{if(Math.abs(main.currentTime-helper.currentTime)>.15)main.currentTime=helper.currentTime}catch(e){}
+ if(main.readyState<3)await waitEv(main,'canplay',5000);
+ if(audio!==helper){abort();return}
+ try{await main.play()}catch(e){abort();return}
+ if(main.readyState<3||main.paused)await waitEv(main,'playing',2000);
+ let synced=false;
+ for(let k=0;k<4&&!synced;k++){
+  if(audio!==helper){abort();return}
+  try{main.currentTime=helper.currentTime+.12}catch(e){}
+  await waitEv(main,'seeked',900);
+  await new Promise(r=>setTimeout(r,120));
+  synced=!main.paused&&Math.abs(main.currentTime-helper.currentTime)<.25}
+ if(!synced||audio!==helper){abort();return}
  setGain(main,1);setGain(helper,0);audio=main;P.url=url;
- helper.pause();try{helper.removeAttribute('src');helper.load()}catch(e){}setGain(helper,1);
+ helper.pause();URLS.delete(helper);try{helper.removeAttribute('src');helper.load()}catch(e){}setGain(helper,1);
  if(oldU&&oldU!==url)URL.revokeObjectURL(oldU);
- msPos(true);updatePlayIcons()}
+ msPos(true);updatePlayIcons();updateProgress()}
 function fadeOut(sec){P.fading=true;const v0=audio.volume,t0=Date.now();const iv=setInterval(()=>{const k=1-(Date.now()-t0)/(sec*1000);if(k<=0){clearInterval(iv);audio.pause();audio.volume=v0;P.sleep=null;P.fading=false;updateNow();toast('Timer di spegnimento: buonanotte')}else audio.volume=v0*k},200)}
 setInterval(()=>{if(P.sleep&&!P.fading&&Date.now()>=P.sleep){fadeOut(.5)}if(P.sleep)$$('.sleepleft').forEach(e=>e.textContent=fmt((P.sleep-Date.now())/1000))},1000);
 function setVol(v){v=Math.max(0,Math.min(1,v));st.s.vol=v;A.volume=B.volume=v;if(v>0)st.s.lastVol=v;saveState();updateVol()}

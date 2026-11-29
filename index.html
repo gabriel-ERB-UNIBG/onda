@@ -489,7 +489,7 @@ function rgb2hsl(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.mi
 function hsl2hex(h,s,l){const f=n=>{const k=(n+h*12)%12,a=s*Math.min(l,1-l);return l-a*Math.max(-1,Math.min(k-3,9-k,1))};return rgb2hex(f(0)*255,f(8)*255,f(4)*255)}
 const relDate=ts=>{if(!ts)return'';const d=Math.floor((Date.now()-ts)/864e5);if(d<1)return'oggi';if(d<2)return'ieri';if(d<7)return`${d} giorni fa`;if(d<30)return plural(Math.floor(d/7),'settimana fa','settimane fa');try{return new Date(ts).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'})}catch(e){return''}};
 const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const APPV='2.9';
+const APPV='3.0';
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 let bip=null;
 let toastT;
@@ -815,6 +815,12 @@ function pickArt(akey){artTarget=akey;$('#artIn').click()}
 
 /* ---------- player ---------- */
 const A=new Audio(),B=new Audio();A.preload=B.preload='auto';let audio=A;const URLS=new Map();
+/* iPhone: se un brano arriva alla fine da solo con lo schermo bloccato, iOS chiude l'audio dell'app e non lo riapre più.
+   Per questo su iPhone il lettore è in loop: non "finisce" mai, e quando torna a 0:00 passiamo noi al brano dopo. */
+let appSeekAt=0,lastT=0;
+if(isIOS){A.loop=B.loop=true;const cd=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');
+ for(const el of [A,B]){Object.defineProperty(el,'currentTime',{configurable:true,get(){return cd.get.call(this)},set(v){appSeekAt=performance.now();cd.set.call(this,v)}});
+  const fs=el.fastSeek;if(fs)el.fastSeek=function(v){appSeekAt=performance.now();return fs.call(this,v)}}}
 const other=()=>audio===A?B:A;
 function audioSessionPlayback(){try{if(navigator.audioSession&&navigator.audioSession.type!=='playback')navigator.audioSession.type='playback'}catch(e){}}
 audioSessionPlayback();
@@ -850,11 +856,12 @@ async function loadTrack(id,play=true,pos=0,xf=0){
  if(!xf){P.xf=false;const o=other();if(o.src&&URLS.has(o)){o.pause();const u=URLS.get(o);URLS.delete(o);try{o.removeAttribute('src');o.load()}catch(e){}if(u)URL.revokeObjectURL(u)}setGain(audio,1);setGain(o,1)}
  P.cur=id;P.lyrics='';updateNow();
  mediaMeta(t);
+ if(isIOS&&!ready&&!audio.paused)audio.muted=true;
  let blob=ready;if(!blob){try{blob=await trackBlob(t)}catch(e){if(tok!==P.tok)return;toast(e.message);if(play&&++P.errs<5)setTimeout(()=>next(true),900);return}
  if(tok!==P.tok)return}P.errs=0;bcPut(id,blob);
- const el=audio;if(URLS.get(el))URL.revokeObjectURL(URLS.get(el));P.url=URL.createObjectURL(blob);URLS.set(el,P.url);
+ const el=audio;if(isIOS){if(!el.paused)el.pause();el.muted=false}if(URLS.get(el))URL.revokeObjectURL(URLS.get(el));P.url=URL.createObjectURL(blob);URLS.set(el,P.url);
  el.src=P.url;audio.defaultPlaybackRate=audio.playbackRate=st.s.speed;try{audio.preservesPitch=true}catch(e){}
- gapDone=false;const startAt=pos||((st.s.gapless&&t.trimS)||0);if(startAt)el.addEventListener('loadedmetadata',()=>{try{el.currentTime=startAt}catch(e){}},{once:true});
+ gapDone=false;lastT=0;const startAt=pos||((st.s.gapless&&t.trimS)||0);if(startAt)el.addEventListener('loadedmetadata',()=>{try{el.currentTime=startAt}catch(e){}},{once:true});
  if(play){if(isIOS){const pr=el.play();if(pr&&pr.catch)pr.catch(e=>console.warn('play',e))}else{try{await ensureEQ();if(xf)setGain(el,0);await el.play();if(xf)ramp(el,0,1,xf)}catch(e){console.warn(e)}}
   st.plays[id]=(st.plays[id]||0)+1;st.recentT=[id,...st.recentT.filter(x=>x!==id)].slice(0,60);saveState()}
  blob.slice(0,3*1048576).arrayBuffer().then(b=>{if(tok!==P.tok)return;P.lyrics=parseTags(new Uint8Array(b)).lyrics||'';updateNP()}).catch(()=>{});
@@ -893,15 +900,19 @@ function saveSess(){st.sess={orig:P.orig.slice(0,3000),ctx:P.ctx.slice(0,3000),i
 function restoreSess(){const s=st.sess;if(P.cur||!s||!s.cur||!byId.has(s.cur))return;const t=byId.get(s.cur);if(t.src==='fs'&&!fsOK)return;Object.assign(P,{orig:s.orig||[],ctx:s.ctx||[],idx:s.idx||0,name:s.name||'',spec:s.spec||''});loadTrack(s.cur,false,s.pos||0)}
 onAudio('play',()=>{msPos(true);document.body.classList.add('isplaying');updatePlayIcons()});
 onAudio('pause',()=>{msPos(true);document.body.classList.remove('isplaying');updatePlayIcons();saveSess()});
-function onTrackEnd(){if(P.sleepEnd){P.sleepEnd=false;audio.pause();updateNow();return}if(st.s.repeat==='one'){const t=curT();gapDone=false;audio.currentTime=(st.s.gapless&&t&&t.trimS)||0;audio.play().catch(()=>{});return}next(true)}
+function onTrackEnd(){if(P.sleepEnd){P.sleepEnd=false;audio.pause();gapDone=false;updateNow();return}if(st.s.repeat==='one'){const t=curT();gapDone=false;lastT=0;audio.currentTime=(st.s.gapless&&t&&t.trimS)||0;if(audio.paused)audio.play().catch(()=>{});return}next(true)}
 onAudio('ended',()=>{if(gapDone)return;onTrackEnd()});
-onAudio('playing',()=>{const t=curT();if(t)mediaMeta(t)});
+onAudio('seeking',()=>{if(!isIOS||!P.cur||!P.url||audio.src!==P.url)return;const from=lastT;lastT=audio.currentTime;
+ if(performance.now()-appSeekAt<400||from<1||audio.currentTime>.6||gapDone)return;
+ gapDone=true;onTrackEnd()});
+onAudio('playing',()=>{const t=curT();if(t)mediaMeta(t);if(isIOS)regMS()});
 onAudio('seeked',()=>msPos(true));
 onAudio('ratechange',()=>msPos(true));
 onAudio('error',()=>{if(!P.cur||!P.url)return;toast('Impossibile riprodurre questo file');if(++P.errs<5)setTimeout(()=>next(true),900)});
 onAudio('loadedmetadata',()=>{setTimeout(()=>msPos(true),50);const t=curT();if(t&&!t.dur&&isFinite(audio.duration)){t.dur=audio.duration;saveLib()}});
 let seeking=false,lastSess=0;
 onAudio('timeupdate',()=>{
+ lastT=audio.currentTime;
  if(!seeking)updateProgress();
  const now=Date.now();if(now-lastSess>5000){lastSess=now;if(st.sess)st.sess.pos=audio.currentTime;saveState()}
  if(P.sleep&&!P.fading){const left=(P.sleep-now)/1000;if(left<=8&&left>0)fadeOut(left)}
@@ -941,7 +952,8 @@ function msPos(force){const ms=navigator.mediaSession;if(!ms)return;const now=Da
  try{const d=audio.duration,p=audio.currentTime;if(ms.setPositionState&&isFinite(d)&&d>0)ms.setPositionState({duration:d,playbackRate:audio.playbackRate||1,position:Math.max(0,Math.min(p||0,d))})}catch(e){}}
 function setMeta(t,u){try{navigator.mediaSession.metadata=new MediaMetadata({title:t.title,artist:t.artist,album:t.album,artwork:u?[{src:u,sizes:'512x512',type:/^data:image\/png|\.png($|\?)/.test(u)?'image/png':'image/jpeg'}]:[]})}catch(e){}}
 function mediaMeta(t){if(!t||!('mediaSession' in navigator))return;const k=tCover(t);const u=k&&(coverURL.get(k)||(st.coverUrls&&st.coverUrls[k]))||null;setMeta(t,u);if(k&&!u)getCover(k).then(x=>{if(x&&P.cur===t.id)setMeta(t,x)}).catch(()=>{})}
-try{const ms=navigator.mediaSession;if(ms){ms.setActionHandler('play',()=>{if(audio.paused&&P.url&&audio.src===P.url){resumeAudio()}else togglePlay()});ms.setActionHandler('pause',()=>{audio.pause();msPos(true)});try{ms.setActionHandler('seekbackward',d=>{audio.currentTime=Math.max(0,audio.currentTime-((d&&d.seekOffset)||10));msPos(true)});ms.setActionHandler('seekforward',d=>{audio.currentTime=Math.min(audio.duration||0,audio.currentTime+((d&&d.seekOffset)||10));msPos(true)})}catch(e){}ms.setActionHandler('previoustrack',prev);ms.setActionHandler('nexttrack',()=>next());try{ms.setActionHandler('seekto',d=>{if(d.fastSeek&&audio.fastSeek)audio.fastSeek(d.seekTime);else audio.currentTime=d.seekTime;msPos(true)})}catch(e){}}}catch(e){}
+function regMS(){try{const ms=navigator.mediaSession;if(ms){ms.setActionHandler('play',()=>{if(audio.paused&&P.url&&audio.src===P.url){resumeAudio()}else togglePlay()});ms.setActionHandler('pause',()=>{audio.pause();msPos(true)});try{ms.setActionHandler('seekbackward',d=>{audio.currentTime=Math.max(0,audio.currentTime-((d&&d.seekOffset)||10));msPos(true)});ms.setActionHandler('seekforward',d=>{audio.currentTime=Math.min(audio.duration||0,audio.currentTime+((d&&d.seekOffset)||10));msPos(true)})}catch(e){}ms.setActionHandler('previoustrack',prev);ms.setActionHandler('nexttrack',()=>next());try{ms.setActionHandler('seekto',d=>{if(d.fastSeek&&audio.fastSeek)audio.fastSeek(d.seekTime);else audio.currentTime=d.seekTime;msPos(true)})}catch(e){}if(isIOS){try{ms.setActionHandler('seekbackward',null);ms.setActionHandler('seekforward',null)}catch(e){}}}}catch(e){}}
+regMS();
 
 /* ---------- library helpers ---------- */
 const plById=id=>st.pls.find(p=>p.id===id);

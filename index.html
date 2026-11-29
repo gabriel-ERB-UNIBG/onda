@@ -489,7 +489,7 @@ function rgb2hsl(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.mi
 function hsl2hex(h,s,l){const f=n=>{const k=(n+h*12)%12,a=s*Math.min(l,1-l);return l-a*Math.max(-1,Math.min(k-3,9-k,1))};return rgb2hex(f(0)*255,f(8)*255,f(4)*255)}
 const relDate=ts=>{if(!ts)return'';const d=Math.floor((Date.now()-ts)/864e5);if(d<1)return'oggi';if(d<2)return'ieri';if(d<7)return`${d} giorni fa`;if(d<30)return plural(Math.floor(d/7),'settimana fa','settimane fa');try{return new Date(ts).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'})}catch(e){return''}};
 const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const APPV='2.5';
+const APPV='2.6';
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 let bip=null;
 let toastT;
@@ -900,36 +900,8 @@ onAudio('timeupdate',()=>{
  if(xs>0&&!P.xf&&!audio.paused&&st.s.repeat!=='one'&&!P.sleepEnd&&isFinite(d)&&d>xs*2+4&&e-audio.currentTime<=xs){crossfadeNext(xs,Math.max(.5,e-audio.currentTime));return}
  if(!xs&&st.s.gapless&&!gapDone&&!audio.paused&&isFinite(d)&&e<d-.3&&audio.currentTime>=e){gapDone=true;onTrackEnd()}});
 function peekNext(){if(P.up.length)return{id:P.up[0],commit:()=>P.up.shift()};if(P.idx+1<P.ctx.length)return{id:P.ctx[P.idx+1],commit:()=>{P.idx++}};if(st.s.repeat==='all'&&P.ctx.length)return{id:P.ctx[0],commit:()=>{P.idx=0}};return null}
-const MAIN=A;
-async function crossfadeNext(xs,left){P.xf=true;const n=peekNext();if(!n){return}n.commit();
- const main=audio,helper=other();left=Math.max(.5,left);
- audio=helper;ramp(main,1,0,left);
- await loadTrack(n.id,true,0,xs);renderQueue();
- setTimeout(()=>handBack(main,helper).catch(e=>console.warn('handback',e)).finally(()=>{P.xf=false}),left*1000+300)}
-const waitEv=(el,ev,ms)=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r(true)}};el.addEventListener(ev,f,{once:true});setTimeout(()=>{if(!d){d=true;r(false)}},ms)});
-async function handBack(main,helper){
- // the main player takes the new song back at the same point, so iOS keeps following one single player
- if(audio!==helper||!URLS.get(helper)||helper.ended)return;
- const url=URLS.get(helper),oldU=URLS.get(main);
- const abort=()=>{try{main.pause();main.removeAttribute('src');main.load()}catch(e){}URLS.delete(main);setGain(main,1);if(oldU&&oldU!==url)URL.revokeObjectURL(oldU)};
- setGain(main,0);main.src=url;URLS.set(main,url);
- main.defaultPlaybackRate=main.playbackRate=helper.playbackRate;try{main.preservesPitch=true}catch(e){}
- if(main.readyState<3)await waitEv(main,'canplay',5000);
- if(audio!==helper){abort();return}
- try{await main.play()}catch(e){abort();return}
- if(main.readyState<3||main.paused)await waitEv(main,'playing',2000);
- let synced=false;
- for(let k=0;k<4&&!synced;k++){
-  if(audio!==helper){abort();return}
-  try{main.currentTime=helper.currentTime+.12}catch(e){}
-  await waitEv(main,'seeked',900);
-  await new Promise(r=>setTimeout(r,120));
-  synced=!main.paused&&Math.abs(main.currentTime-helper.currentTime)<.25}
- if(!synced||audio!==helper){abort();return}
- setGain(main,1);setGain(helper,0);audio=main;P.url=url;
- helper.pause();URLS.delete(helper);try{helper.removeAttribute('src');helper.load()}catch(e){}setGain(helper,1);
- if(oldU&&oldU!==url)URL.revokeObjectURL(oldU);
- msPos(true);updatePlayIcons();updateProgress()}
+async function crossfadeNext(xs,left){P.xf=true;const n=peekNext();if(!n)return;n.commit();const old=audio;audio=other();left=Math.max(.5,left);ramp(old,1,0,left);setTimeout(()=>{if(old!==audio){old.pause();setGain(old,1);old.volume=st.s.vol;const u=URLS.get(old);URLS.delete(old);try{old.removeAttribute('src');old.load()}catch(e){}if(u)URL.revokeObjectURL(u);msPos(true)}P.xf=false},left*1000+250);await loadTrack(n.id,true,0,xs);renderQueue()}
+
 function fadeOut(sec){P.fading=true;const v0=audio.volume,t0=Date.now();const iv=setInterval(()=>{const k=1-(Date.now()-t0)/(sec*1000);if(k<=0){clearInterval(iv);audio.pause();audio.volume=v0;P.sleep=null;P.fading=false;updateNow();toast('Timer di spegnimento: buonanotte')}else audio.volume=v0*k},200)}
 setInterval(()=>{if(P.sleep&&!P.fading&&Date.now()>=P.sleep){fadeOut(.5)}if(P.sleep)$$('.sleepleft').forEach(e=>e.textContent=fmt((P.sleep-Date.now())/1000))},1000);
 function setVol(v){v=Math.max(0,Math.min(1,v));st.s.vol=v;A.volume=B.volume=v;if(v>0)st.s.lastVol=v;saveState();updateVol()}
@@ -1099,7 +1071,7 @@ function settingsView(){const s=st.s;
  <section><h3>Aspetto</h3><div class="fld"><span>Tema</span>${seg('mode',[['dark','Scuro'],['light','Chiaro'],['auto','Automatico']])}</div>
  <div class="fld"><span>Colore principale</span><div class="sw">${ACCENTS.map(c=>`<button class="swc${s.accent.toLowerCase()===c?' on':''}" style="background:${c}" data-accent="${c}" aria-label="Colore ${c}"></button>`).join('')}<input type="color" class="colorin" id="accentIn" value="${esc(s.accent)}" aria-label="Colore personalizzato"></div></div>
  <div class="fld"><span>Colori presi dalla copertina</span><button class="tog${s.dyn?' on':''}" data-toggle="dyn" aria-label="Colori dalla copertina" aria-pressed="${s.dyn}"></button></div></section>
- <section><h3>Riproduzione</h3><div class="fld"><span>Dissolvenza incrociata</span><span class="muted" id="xfLbl" style="font-variant-numeric:tabular-nums">${s.xfade>0?s.xfade+' s':'Off'}</span></div><input type="range" id="xfIn" class="xf" min="0" max="12" step="1" value="${s.xfade||0}" style="width:100%;--p:${(s.xfade||0)/12*100}%" aria-label="Secondi di dissolvenza"><p class="hint" style="margin-top:8px">Fa sfumare la fine di un brano nell'inizio del successivo, senza silenzio in mezzo. 0 = disattivata.${isIOS?' Su iPhone, se con lo schermo bloccato la musica si ferma, rimettila a 0 e chiudi e riapri Onda: «Salta i silenzi» qui sotto funziona sempre.':''}</p>
+ <section><h3>Riproduzione</h3><div class="fld"><span>Dissolvenza incrociata</span><span class="muted" id="xfLbl" style="font-variant-numeric:tabular-nums">${s.xfade>0?s.xfade+' s':'Off'}</span></div><input type="range" id="xfIn" class="xf" min="0" max="12" step="1" value="${s.xfade||0}" style="width:100%;--p:${(s.xfade||0)/12*100}%" aria-label="Secondi di dissolvenza"><p class="hint" style="margin-top:8px">Fa sfumare la fine di un brano nell'inizio del successivo, senza silenzio in mezzo. 0 = disattivata.${isIOS?' Su iPhone, a schermo bloccato la barra della schermata di blocco può fermarsi dopo il cambio brano (la musica continua). Per un funzionamento perfetto tienila a 0 e usa «Salta i silenzi» qui sotto.':''}</p>
  <div class="fld"><span>Salta i silenzi tra i brani</span><button class="tog${s.gapless?' on':''}" data-toggle="gapless" aria-label="Salta i silenzi" aria-pressed="${s.gapless}"></button></div><p class="hint">Onda misura i secondi di silenzio all'inizio e alla fine di ogni brano e li salta, così si passa subito alla canzone successiva. Funziona anche a schermo bloccato.</p></section>
  <section><h3>Nome e icona</h3><p class="hint">Il nome appare in alto a sinistra; l'icona è quella dell'app installata (barra delle applicazioni, Dock, menu Start).</p>
  <div class="fld"><span>Nome dell'app</span><input class="txt" id="nameIn" value="${esc(s.name)}" maxlength="30"></div>

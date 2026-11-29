@@ -489,7 +489,7 @@ function rgb2hsl(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.mi
 function hsl2hex(h,s,l){const f=n=>{const k=(n+h*12)%12,a=s*Math.min(l,1-l);return l-a*Math.max(-1,Math.min(k-3,9-k,1))};return rgb2hex(f(0)*255,f(8)*255,f(4)*255)}
 const relDate=ts=>{if(!ts)return'';const d=Math.floor((Date.now()-ts)/864e5);if(d<1)return'oggi';if(d<2)return'ieri';if(d<7)return`${d} giorni fa`;if(d<30)return plural(Math.floor(d/7),'settimana fa','settimane fa');try{return new Date(ts).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'})}catch(e){return''}};
 const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const APPV='2.7';
+const APPV='2.8';
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 let bip=null;
 let toastT;
@@ -605,7 +605,7 @@ function fromName(n){
  if(ft){title=title.slice(0,ft.index).trim();const extra=ft[1].replace(/[_\s]+$/,'').trim();if(extra)artist=artist+', '+extra}
  return{artist:artist.replace(/\s{2,}/g,' ').trim(),title:title.replace(/[_\s]+$/,'').trim()||s}}
 function resetArtOnce(){if(st.artVer!==4){st.artVer=4;st.artTried={};saveState()}}
-function fixYTNames(){resetArtOnce();if(isIOS&&st.s.xfade){st.s.xfade=0;saveState()}if(!st.iconMig){st.iconMig=1;if(st.s.icon==='wave')st.s.icon='onda';saveState()}
+function fixYTNames(){resetArtOnce();if(isIOS&&(st.s.xfade||st.s.eqOn)){st.s.xfade=0;st.s.eqOn=false;saveState()}if(!st.iconMig){st.iconMig=1;if(st.s.icon==='wave')st.s.icon='onda';saveState()}
  if((st.migYT||0)>=2)return false;let n=0;
  for(const t of lib){
   if(t.edited||t.tagged)continue;
@@ -913,6 +913,7 @@ function setVol(v){v=Math.max(0,Math.min(1,v));st.s.vol=v;A.volume=B.volume=v;if
 let AC=null,EQN=[];const GAIN=new Map();const EQF=[60,230,910,3600,14000],EQL=['60','230','910','3.6k','14k'];
 const EQP={Piatto:[0,0,0,0,0],'Bassi +':[6,3,0,0,1],Voce:[-2,0,3,4,1],Rock:[4,2,-1,2,4],Pop:[-1,2,4,2,-1],Elettronica:[5,2,0,2,4],Acustico:[3,1,1,2,2],Notte:[-3,-1,0,-1,-3]};
 async function ensureEQ(){
+ if(isIOS)return;
  if(!st.s.eqOn&&!(st.s.xfade>0))return;
  try{
   if(!AC){AC=new(window.AudioContext||window.webkitAudioContext)();EQN=EQF.map((f,i)=>{const b=AC.createBiquadFilter();b.type=i===0?'lowshelf':i===4?'highshelf':'peaking';b.frequency.value=f;b.Q.value=1;return b});for(let i=0;i<EQN.length-1;i++)EQN[i].connect(EQN[i+1]);EQN[EQN.length-1].connect(AC.destination)}
@@ -1187,7 +1188,8 @@ function extrasSheet(){
  const draw=()=>{sh.innerHTML=`<div class="dlg-card" role="dialog" aria-modal="true" aria-label="Opzioni di ascolto"><h3>Opzioni di ascolto</h3>
  <div class="xsec"><h4>${ic('timer')}Timer di spegnimento ${P.sleep?`<span class="muted sleepleft" style="font-weight:600">${fmt((P.sleep-Date.now())/1000)}</span>`:P.sleepEnd?'<span class="muted" style="font-weight:600">fine brano</span>':''}</h4><div class="xchips">${[['0','No'],['15','15 min'],['30','30 min'],['45','45 min'],['60','1 ora'],['end','Fine brano']].map(([v,l])=>`<button data-sleep="${v}" class="${(v==='0'&&!P.sleep&&!P.sleepEnd)||(v==='end'&&P.sleepEnd)?'on':''}">${l}</button>`).join('')}</div></div>
  <div class="xsec"><h4>${ic('clock')}Velocità</h4><div class="xchips">${[.75,1,1.25,1.5,2].map(v=>`<button data-speed="${v}" class="${s.speed===v?'on':''}">${v}×</button>`).join('')}</div></div>
- <div class="xsec"><h4>${ic('eq')}Equalizzatore<button class="tog${s.eqOn?' on':''}" data-act="eqtoggle" aria-label="Attiva equalizzatore" aria-pressed="${s.eqOn}"></button></h4>${isIOS?'<p class="hint">Su iPhone, con l\'equalizzatore attivo la musica può fermarsi a schermo bloccato.</p>':''}<div class="xchips">${Object.keys(EQP).map(k=>`<button data-eqp="${esc(k)}" class="${s.eqOn&&EQP[k].join()===s.eq.join()?'on':''}">${esc(k)}</button>`).join('')}</div><div class="eqs">${EQF.map((f,i)=>`<label><span>${s.eq[i]>0?'+':''}${s.eq[i]} dB</span><input type="range" min="-12" max="12" step="1" value="${s.eq[i]}" data-eqb="${i}" aria-label="${EQL[i]} Hz"><span>${EQL[i]}</span></label>`).join('')}</div></div>
+ ${isIOS?'':`<div class="xsec"><h4>${ic('eq')}Equalizzatore<button class="tog${s.eqOn?' on':''}" data-act="eqtoggle" aria-label="Attiva equalizzatore" aria-pressed="${s.eqOn}"></button></h4>${isIOS?'<p class="hint">Su iPhone, con l\'equalizzatore attivo la musica può fermarsi a schermo bloccato.</p>':''}<div class="xchips">${Object.keys(EQP).map(k=>`<button data-eqp="${esc(k)}" class="${s.eqOn&&EQP[k].join()===s.eq.join()?'on':''}">${esc(k)}</button>`).join('')}</div><div class="eqs">${EQF.map((f,i)=>`<label><span>${s.eq[i]>0?'+':''}${s.eq[i]} dB</span><input type="range" min="-12" max="12" step="1" value="${s.eq[i]}" data-eqb="${i}" aria-label="${EQL[i]} Hz"><span>${EQL[i]}</span></label>`).join('')}</div></div>
+ `}
  <div class="dlg-btns"><button class="btn pri" data-act="sheetclose">Fatto</button></div></div>`};
  draw();sh.hidden=false;sh._redraw=draw;}
 async function folderBrowser(){

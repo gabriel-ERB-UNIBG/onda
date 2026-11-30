@@ -489,7 +489,7 @@ function rgb2hsl(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.mi
 function hsl2hex(h,s,l){const f=n=>{const k=(n+h*12)%12,a=s*Math.min(l,1-l);return l-a*Math.max(-1,Math.min(k-3,9-k,1))};return rgb2hex(f(0)*255,f(8)*255,f(4)*255)}
 const relDate=ts=>{if(!ts)return'';const d=Math.floor((Date.now()-ts)/864e5);if(d<1)return'oggi';if(d<2)return'ieri';if(d<7)return`${d} giorni fa`;if(d<30)return plural(Math.floor(d/7),'settimana fa','settimane fa');try{return new Date(ts).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'})}catch(e){return''}};
 const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const APPV='3.3';
+const APPV='3.4';
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 let bip=null;
 let toastT;
@@ -890,20 +890,26 @@ audio.addEventListener('timeupdate',()=>{
  if(P.sleep&&!P.fading){const left=(P.sleep-now)/1000;if(left<=8&&left>0)fadeOut(left)}});
 /* Barra: si aggiorna anche da sola ogni mezzo secondo (se iOS smette di mandare 'timeupdate'), e il blocco del
    trascinamento si sblocca da solo se il dito lascia la barra senza 'change' (es. gesto annullato da iOS).
-   iPhone: se il tempo resta fermo mentre il brano suona (succede dopo un'interruzione), pausa+play lo riallinea. */
-let ptrDown=false,wdT=-1,wdSince=0,wdTries=0,wdCur=null;
+   iPhone: se il tempo resta fermo mentre il brano suona (dopo un'interruzione iOS può restare "bloccato a metà
+   di uno spostamento"), lo sposto io dove dovrebbe essere: questo sblocca anche il passaggio al brano dopo.
+   Funziona anche a schermo bloccato; pausa+play solo come secondo tentativo e solo con l'app aperta. */
+let ptrDown=false,wdT=-1,wdSince=0,wdTries=0,wdCur=null,wdOwn=false;
 document.addEventListener('pointerdown',()=>{ptrDown=true},true);
 ['pointerup','pointercancel'].forEach(ev=>document.addEventListener(ev,()=>{ptrDown=false},true));
 setInterval(()=>{
  if(seeking&&!ptrDown&&performance.now()-seekInAt>1500)seeking=false;
- if(document.hidden||audio.paused||!P.url||audio.src!==P.url){wdT=-1;return}
- if(!seeking)updateProgress();
- if(!isIOS||seeking||audio.seeking||audio.readyState<3){wdT=-1;return}
+ if(audio.paused||!P.url||audio.src!==P.url){wdT=-1;return}
+ if(!document.hidden&&!seeking)updateProgress();
+ if(!isIOS||seeking||iosNext){wdT=-1;return}
  if(wdCur!==P.url){wdCur=P.url;wdTries=0}
  const ct=audio.currentTime,now=performance.now();
  if(ct!==wdT){wdT=ct;wdSince=now;return}
- if(now-wdSince>3000&&wdTries<2){wdTries++;wdT=-1;audio.pause();audio.play().catch(()=>{})}
+ if(now-wdSince<3000||wdTries>=3)return;
+ wdTries++;const d=audio.duration,est=ct+(now-wdSince)/1000*(audio.playbackRate||1);wdT=-1;
+ if(wdTries===2&&!document.hidden){wdOwn=true;audio.pause();audio.play().catch(()=>{})}
+ else audio.currentTime=isFinite(d)&&d>2?Math.min(est,d-1):est;
 },500);
+audio.addEventListener('play',()=>{if(wdOwn)wdOwn=false;else wdTries=0});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){wdT=-1;updateProgress()}else if(!audio.paused)nudgeMS()});
 function fadeOut(sec){P.fading=true;const v0=audio.volume,t0=Date.now();const iv=setInterval(()=>{const k=1-(Date.now()-t0)/(sec*1000);if(k<=0){clearInterval(iv);audio.pause();audio.volume=v0;P.sleep=null;P.fading=false;updateNow();toast('Timer di spegnimento: buonanotte')}else audio.volume=v0*k},200)}
 setInterval(()=>{if(P.sleep&&!P.fading&&Date.now()>=P.sleep){fadeOut(.5)}if(P.sleep)$$('.sleepleft').forEach(e=>e.textContent=fmt((P.sleep-Date.now())/1000))},1000);

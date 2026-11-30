@@ -489,7 +489,7 @@ function rgb2hsl(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.mi
 function hsl2hex(h,s,l){const f=n=>{const k=(n+h*12)%12,a=s*Math.min(l,1-l);return l-a*Math.max(-1,Math.min(k-3,9-k,1))};return rgb2hex(f(0)*255,f(8)*255,f(4)*255)}
 const relDate=ts=>{if(!ts)return'';const d=Math.floor((Date.now()-ts)/864e5);if(d<1)return'oggi';if(d<2)return'ieri';if(d<7)return`${d} giorni fa`;if(d<30)return plural(Math.floor(d/7),'settimana fa','settimane fa');try{return new Date(ts).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'})}catch(e){return''}};
 const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const APPV='3.2';
+const APPV='3.3';
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 let bip=null;
 let toastT;
@@ -882,12 +882,29 @@ audio.addEventListener('ended',()=>{if(P.sleepEnd){P.sleepEnd=false;updateNow();
 audio.addEventListener('error',()=>{if(!P.cur||!P.url)return;toast('Impossibile riprodurre questo file');if(++P.errs<5)setTimeout(()=>next(true),900)});
 audio.addEventListener('seeking',iosEdge);audio.addEventListener('seeked',iosEdge);
 audio.addEventListener('loadedmetadata',()=>{const t=curT();if(t&&!t.dur&&isFinite(audio.duration)){t.dur=audio.duration;saveLib()}});
-let seeking=false,lastSess=0;
+let seeking=false,lastSess=0,seekInAt=0;
 audio.addEventListener('timeupdate',()=>{
  iosEdge();
  if(!seeking)updateProgress();
  const now=Date.now();if(now-lastSess>5000){lastSess=now;if(st.sess)st.sess.pos=audio.currentTime;saveState()}
  if(P.sleep&&!P.fading){const left=(P.sleep-now)/1000;if(left<=8&&left>0)fadeOut(left)}});
+/* Barra: si aggiorna anche da sola ogni mezzo secondo (se iOS smette di mandare 'timeupdate'), e il blocco del
+   trascinamento si sblocca da solo se il dito lascia la barra senza 'change' (es. gesto annullato da iOS).
+   iPhone: se il tempo resta fermo mentre il brano suona (succede dopo un'interruzione), pausa+play lo riallinea. */
+let ptrDown=false,wdT=-1,wdSince=0,wdTries=0,wdCur=null;
+document.addEventListener('pointerdown',()=>{ptrDown=true},true);
+['pointerup','pointercancel'].forEach(ev=>document.addEventListener(ev,()=>{ptrDown=false},true));
+setInterval(()=>{
+ if(seeking&&!ptrDown&&performance.now()-seekInAt>1500)seeking=false;
+ if(document.hidden||audio.paused||!P.url||audio.src!==P.url){wdT=-1;return}
+ if(!seeking)updateProgress();
+ if(!isIOS||seeking||audio.seeking||audio.readyState<3){wdT=-1;return}
+ if(wdCur!==P.url){wdCur=P.url;wdTries=0}
+ const ct=audio.currentTime,now=performance.now();
+ if(ct!==wdT){wdT=ct;wdSince=now;return}
+ if(now-wdSince>3000&&wdTries<2){wdTries++;wdT=-1;audio.pause();audio.play().catch(()=>{})}
+},500);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){wdT=-1;updateProgress()}else if(!audio.paused)nudgeMS()});
 function fadeOut(sec){P.fading=true;const v0=audio.volume,t0=Date.now();const iv=setInterval(()=>{const k=1-(Date.now()-t0)/(sec*1000);if(k<=0){clearInterval(iv);audio.pause();audio.volume=v0;P.sleep=null;P.fading=false;updateNow();toast('Timer di spegnimento: buonanotte')}else audio.volume=v0*k},200)}
 setInterval(()=>{if(P.sleep&&!P.fading&&Date.now()>=P.sleep){fadeOut(.5)}if(P.sleep)$$('.sleepleft').forEach(e=>e.textContent=fmt((P.sleep-Date.now())/1000))},1000);
 function setVol(v){v=Math.max(0,Math.min(1,v));st.s.vol=v;audio.volume=v;if(v>0)st.s.lastVol=v;saveState();updateVol()}
@@ -901,7 +918,11 @@ function applyEQ(){EQN.forEach((b,i)=>{b.gain.value=st.s.eqOn?(st.s.eq[i]||0):0}
 /* media session */
 function mediaMeta(t){if(!('mediaSession' in navigator))return;try{const k=tCover(t),c=k&&coverURL.get(k);if(!c)navigator.mediaSession.metadata=new MediaMetadata({title:t.title,artist:t.artist,album:t.album,artwork:[]});getCover(k).then(u=>{if(P.cur!==t.id)return;try{navigator.mediaSession.metadata=new MediaMetadata({title:t.title,artist:t.artist,album:t.album,artwork:u?[{src:u,sizes:'320x320',type:'image/jpeg'}]:[]})}catch(e){}})}catch(e){}}
 function regMS(){try{const ms=navigator.mediaSession;if(ms){ms.setActionHandler('play',()=>togglePlay());ms.setActionHandler('pause',()=>audio.pause());ms.setActionHandler('previoustrack',prev);ms.setActionHandler('nexttrack',()=>next());try{ms.setActionHandler('seekto',d=>{audio.currentTime=d.seekTime})}catch(e){}try{ms.setActionHandler('seekbackward',null);ms.setActionHandler('seekforward',null)}catch(e){}}}catch(e){}}
-regMS();audio.addEventListener('playing',()=>{regMS();const t=curT();if(t)mediaMeta(t);try{navigator.mediaSession.playbackState='playing'}catch(e){}});audio.addEventListener('pause',()=>{try{navigator.mediaSession.playbackState='paused'}catch(e){}});
+/* iPhone: se iOS riavvia il suo processo audio (es. dopo un'interruzione) perde i tasti avanti/indietro, e WebKit
+   non li rimanda finché l'elenco dei tasti non cambia: li tolgo e li rimetto, così iOS li riceve di nuovo. */
+let msNudgeT=0;
+function nudgeMS(){if(!isIOS)return;const ms=navigator.mediaSession;if(!ms)return;try{ms.setActionHandler('nexttrack',null);ms.setActionHandler('previoustrack',null)}catch(e){}clearTimeout(msNudgeT);msNudgeT=setTimeout(regMS,300)}
+regMS();audio.addEventListener('playing',()=>{regMS();nudgeMS();const t=curT();if(t)mediaMeta(t);try{navigator.mediaSession.playbackState='playing'}catch(e){}});audio.addEventListener('pause',()=>{try{navigator.mediaSession.playbackState='paused'}catch(e){}});
 
 /* ---------- library helpers ---------- */
 const plById=id=>st.pls.find(p=>p.id===id);
@@ -1255,7 +1276,7 @@ const keyOf=id=>{const t=byId.get(id);return t?hash((t.artist+'|'+t.title).toLow
 document.addEventListener('contextmenu',e=>{const row=e.target.closest('.tr,.qr');if(row){e.preventDefault();const tb=TBL[+row.dataset.tbl];trackMenu(row.dataset.tid,e.clientX,e.clientY,{pl:tb?.pl,i:+row.dataset.i});return}const c=e.target.closest('.card[data-go],.li[data-go],.qk[data-go]');if(c&&!c.dataset.go.match(/^(home|search|library|settings)$/)){e.preventDefault();ctxMenu(c.dataset.go,e.clientX,e.clientY)}});
 document.addEventListener('input',e=>{const t=e.target;
  if(t.id==='q'){if(curView().v!=='search')go({v:'search'});else{TBL=[];$('#view').innerHTML=VIEWS.search();hydrate($('#view'));markPlaying()}return}
- if(t.classList.contains('seek')){seeking=true;const d=audio.duration||curT()?.dur||0;const pct=t.value/10;t.style.setProperty('--p',pct+'%');$$('[data-st=tcur]').forEach(x=>x.textContent=fmt(d*pct/100));return}
+ if(t.classList.contains('seek')){seeking=true;seekInAt=performance.now();const d=audio.duration||curT()?.dur||0;const pct=t.value/10;t.style.setProperty('--p',pct+'%');$$('[data-st=tcur]').forEach(x=>x.textContent=fmt(d*pct/100));return}
  if(t.id==='vol'){setVol(t.value/100);return}
  if(t.id==='nameIn'){st.s.name=t.value.trim()||'Onda';saveState();$$('.brand span').forEach(s=>s.textContent=st.s.name);applyIconLater();updatePlayIcons();return}
  if(t.id==='accentIn'){st.s.accent=t.value;applyTheme();saveState();applyIconLater();return}
